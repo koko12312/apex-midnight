@@ -72,11 +72,14 @@ jobs:
         run: npx cap sync android
 
       - name: Optional custom keystore from secrets
-        if: ${{ secrets.KEYSTORE_BASE64 != '' }}
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
         shell: bash
         run: |
-          echo "${{ secrets.KEYSTORE_BASE64 }}" | base64 -d > android/app/custom-release.keystore
-          echo "KEYSTORE_FILE=custom-release.keystore" >> "$GITHUB_ENV"
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            echo "$KEYSTORE_BASE64" | base64 -d > android/app/custom-release.keystore
+            echo "KEYSTORE_FILE=custom-release.keystore" >> "$GITHUB_ENV"
+          fi
 
       - name: Build Signed Release APK
         env:
