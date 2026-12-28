@@ -55,3 +55,20 @@
   - Cycle 1 QA + Expert Review scored **6.8 / 10** and caught 5 root causes (missing `root.position`/`rotation.y` sync in `updateFromState`, early lap wrap trigger, Miata/McLaren P1/E30 M3 orientation & stray glow beams, bloom washout, and cone palm trees).
   - Applied all 5 fixes, rebuilt (`tsc --noEmit`, `vite build`, `cap sync android`), and re-verified live in Chrome (0 JS/WebGL errors, all cars visible & grounded, crisp bloom, arching Miami palm fronds, clean `844×390` mobile HUD).
   - Cycle 2 Game Dev Expert Review scored **8.4 / 10** — Approved for v1.1.0 APK release.
+
+- **Step 5 (Done):**
+  - Pushed v1.1.0 (`193c32c`) to `https://github.com/koko12312/apex-midnight`.
+  - GitHub Actions run `#52400693400` succeeded and published signed updatable APK `ApexMidnight-v1.1.0.4.apk` (28.83 MB) to `https://github.com/koko12312/apex-midnight/releases/tag/v1.1.0.4` (updates directly over `v1.0.0.3` with zero package conflicts).
+
+## v1.2.0 Upgrade (Car #1 Miata NA8 Blender Rebuild + Offline Photorealistic Miami Satellite & Architectural Facades)
+- **Car #1 — 1994 Mazda MX-5 Miata (NA8) Blender 5.2 Rebuild (Done):**
+  - Generated studio multi-view & macro detail reference sheets.
+  - Rebuilt `public/assets/cars/miata.glb` (1.16 MB) & saved `assets-src/miata_na8.blend` in Blender 5.2.2 LTS: welded seams + Catmull-Clark smoothed body, red A-pillars + black matte soft-top, chrome door handles, 4 sculpted 8-spoke Watanabe alloy wheels with slotted brake rotors & red calipers (`wheel_FL/FR/RL/RR`), and hinged `popup_L` / `popup_R` headlight pods that physically fold flush into the hood.
+- **Offline Photorealistic Downtown Miami Upgrade (Done):**
+  - Stitched 25 exact real Downtown Miami / Biscayne Bay satellite tiles (`miami_ground_aerial.jpg`, exact bounds `X=[-1552.6, 1200.7], Z=[-1199.7, 1534.3]`), night-graded and aligned beneath real OSM buildings.
+  - Replaced procedural window boxes with 4 photorealistic Miami architectural facade textures (`miami_glass_tower.jpg`, `miami_condo_balcony.jpg`, `miami_artdeco_retail.jpg`, `miami_concrete_office.jpg`), rooftop mechanical penthouses, US overhead traffic signal mast arms, and warm streetlamp road light pools.
+
+- **v1.2.0 Chrome QA & Expert Review (Done — 8.6 / 10 Approved):**
+  - Fixed `root.updateMatrixWorld(true)` before `spinGroup.attach(n)` in `GLBCarLoader.ts` (eliminates wheel orbiting on all GLBs) and fitted rear brake-light glow bars snugly inside fenders.
+  - Verified live in Chrome: 0 JS/WebGL/404 errors, Watanabe 8-spoke wheels + red calipers + paint isolation + hinged Miata pop-up headlights folding flush into hood, all 6 cars facing forward cleanly, real Downtown Miami satellite aerial ground + photographic skyscraper facades.
+  - Game Dev Expert Review scored **8.6 / 10** (Real-Car Fidelity 8.8, Physics 8.6, World & Photorealism 8.7, Sound/UI 8.4, Stability/Perf 8.3).

@@ -87,8 +87,9 @@ export class OSMCityBuilder {
     // 7. Real Extruded OpenStreetMap Downtown Miami Buildings (merged into 4 draw calls!)
     root.add(this.buildOSMBuildings(track, textures, quality, osmData));
 
-    // 8. US Streetlights + Biscayne Blvd Palm Trees
+    // 8. US Streetlights + Warm Road Light Pools + Traffic Signals + Miami Palms
     root.add(this.buildStreetlights(samples, quality));
+    root.add(this.buildTrafficSignals(track));
     root.add(this.buildMiamiPalms(track, quality));
 
     return root;
@@ -97,43 +98,41 @@ export class OSMCityBuilder {
   private buildGroundAndBiscayneBay(textures: RealCityTextures): THREE.Group {
     const group = new THREE.Group();
 
-    // Urban concrete/pavement ground deck west of Biscayne Bay
-    const groundGeo = new THREE.PlaneGeometry(2400, 2400);
-    groundGeo.rotateX(-Math.PI / 2);
-    const groundMat = new THREE.MeshStandardMaterial({
-      color: '#1b202b',
-      map: textures.pavementColor,
-      normalMap: textures.pavementNormal,
-      roughnessMap: textures.pavementRoughness,
-      roughness: 0.78,
-      metalness: 0.08
+    // Exact meter-aligned Downtown Miami / Biscayne Bay real satellite ground plane
+    // Mosaic bounds relative to origin (25.7742, -80.1902): X=[-1552.6, 1200.7], Z=[-1199.7, 1534.3]
+    const satW = 2753.3;
+    const satH = 2734.0;
+    const satGeo = new THREE.PlaneGeometry(satW, satH);
+    satGeo.rotateX(-Math.PI / 2);
+    const satMat = new THREE.MeshStandardMaterial({
+      map: textures.groundAerial,
+      roughness: 0.82,
+      metalness: 0.12
     });
-    textures.pavementColor.repeat.set(95, 95);
-    textures.pavementNormal.repeat.set(95, 95);
-    textures.pavementRoughness.repeat.set(95, 95);
+    const satGround = new THREE.Mesh(satGeo, satMat);
+    satGround.position.set(-175.95, -0.22, 167.3);
+    satGround.receiveShadow = true;
+    group.add(satGround);
 
-    const ground = new THREE.Mesh(groundGeo, groundMat);
-    ground.position.set(-480, -0.25, 0);
-    ground.receiveShadow = true;
-    group.add(ground);
-
-    // Shimmering Biscayne Bay water to the east (x > +280)
+    // Subtle reflective sheen plane over Biscayne Bay water east of seawall (x > +280)
     const waterGeo = new THREE.PlaneGeometry(2200, 3200);
     waterGeo.rotateX(-Math.PI / 2);
     const waterMat = new THREE.MeshPhysicalMaterial({
       color: '#061526',
+      transparent: true,
+      opacity: 0.52,
       roughness: 0.14,
-      metalness: 0.65,
+      metalness: 0.68,
       clearcoat: 0.85,
       clearcoatRoughness: 0.18,
       reflectivity: 0.9
     });
     const water = new THREE.Mesh(waterGeo, waterMat);
-    water.position.set(1380, -0.95, 0);
+    water.position.set(1380, -0.14, 0);
     group.add(water);
 
     // Concrete seawall along Biscayne Bay waterfront (x = 278)
-    const seawallGeo = new THREE.BoxGeometry(8, 2.2, 1800);
+    const seawallGeo = new THREE.BoxGeometry(6, 1.8, 1800);
     const seawallMat = new THREE.MeshStandardMaterial({
       map: textures.concreteColor,
       normalMap: textures.concreteNormal,
@@ -732,15 +731,23 @@ export class OSMCityBuilder {
         });
         extrude.rotateX(-Math.PI / 2);
 
-        // Normalize UVs in meters so building window textures tile naturally
+        // Normalize UVs in real architectural meters (1 tile ~ 24m wide x 28m tall)
+        // Roof faces (normal.y > 0.7) map to dark parapet strip at bottom edge
         const pos = extrude.getAttribute('position');
+        const nrm = extrude.getAttribute('normal');
         const uv = extrude.getAttribute('uv');
         if (pos && uv) {
           for (let i = 0; i < pos.count; i++) {
             const vx = pos.getX(i);
             const vy = pos.getY(i);
             const vz = pos.getZ(i);
-            uv.setXY(i, (vx + vz) * 0.045, vy * 0.055);
+            const ny = nrm ? nrm.getY(i) : 0;
+            if (ny > 0.75) {
+              uv.setXY(i, 0.02, 0.02);
+            } else {
+              const horiz = Math.abs(nrm ? nrm.getX(i) : 0) > 0.7 ? vz : vx;
+              uv.setXY(i, horiz / 24, vy / 28);
+            }
           }
           uv.needsUpdate = true;
         }
@@ -749,12 +756,18 @@ export class OSMCityBuilder {
         archBuckets[b.arch].push(nonIdx);
         placed++;
 
-        // Add sleek Miami rooftop neon crown on tall towers
-        if (height > 46 && placed % 2 === 0) {
-          const crown = new THREE.BoxGeometry(16, 0.7, 16);
-          crown.translate(b.cx, height + 0.4, b.cz);
+        // Add architectural rooftop mechanical penthouse & subtle parapet glow on tall towers
+        if (height > 26) {
+          const pentH = Math.min(8, height * 0.1);
+          const pent = new THREE.BoxGeometry(10, pentH, 10);
+          pent.translate(b.cx, height + pentH * 0.5, b.cz);
+          archBuckets.concrete_midrise.push(pent.index ? pent.toNonIndexed() : pent);
+        }
+        if (height > 54 && placed % 3 === 0) {
+          const crown = new THREE.BoxGeometry(14, 0.55, 14);
+          crown.translate(b.cx, height + 0.35, b.cz);
           const cNon = crown.index ? crown.toNonIndexed() : crown;
-          if (placed % 4 === 0) crownGeosCyan.push(cNon);
+          if (placed % 6 === 0) crownGeosCyan.push(cNon);
           else crownGeosMagenta.push(cNon);
         }
       }
@@ -793,42 +806,42 @@ export class OSMCityBuilder {
 
     const archMaterials: Record<OSMBuilding['arch'], THREE.MeshPhysicalMaterial> = {
       glass_tower: new THREE.MeshPhysicalMaterial({
-        color: '#22334d',
+        color: '#b8cce0',
         map: textures.buildingTextures[0],
         emissiveMap: textures.buildingTextures[0],
-        emissive: new THREE.Color('#78d8ff'),
-        emissiveIntensity: 0.72,
-        roughness: 0.18,
-        metalness: 0.65,
-        clearcoat: 0.9
+        emissive: new THREE.Color('#c8deff'),
+        emissiveIntensity: 0.75,
+        roughness: 0.16,
+        metalness: 0.62,
+        clearcoat: 0.85
       }),
       neon_commercial: new THREE.MeshPhysicalMaterial({
-        color: '#2b2438',
+        color: '#ccd4e0',
         map: textures.buildingTextures[1],
         emissiveMap: textures.buildingTextures[1],
-        emissive: new THREE.Color('#ff8cd2'),
-        emissiveIntensity: 0.78,
-        roughness: 0.32,
-        metalness: 0.35
+        emissive: new THREE.Color('#ffe0f2'),
+        emissiveIntensity: 0.82,
+        roughness: 0.28,
+        metalness: 0.32
       }),
       waterfront_condo: new THREE.MeshPhysicalMaterial({
-        color: '#343c4b',
+        color: '#c8cdd6',
         map: textures.buildingTextures[2],
         emissiveMap: textures.buildingTextures[2],
-        emissive: new THREE.Color('#ffe0a8'),
-        emissiveIntensity: 0.65,
-        roughness: 0.42,
+        emissive: new THREE.Color('#ffe4bd'),
+        emissiveIntensity: 0.72,
+        roughness: 0.36,
         metalness: 0.25
       }),
       concrete_midrise: new THREE.MeshPhysicalMaterial({
-        color: '#2b303a',
+        color: '#adb5c2',
         map: textures.buildingTextures[3],
         normalMap: textures.concreteNormal,
         emissiveMap: textures.buildingTextures[3],
-        emissive: new THREE.Color('#b8d4ff'),
-        emissiveIntensity: 0.52,
-        roughness: 0.62,
-        metalness: 0.15
+        emissive: new THREE.Color('#d2e2f8'),
+        emissiveIntensity: 0.58,
+        roughness: 0.55,
+        metalness: 0.18
       })
     };
 
@@ -940,8 +953,80 @@ export class OSMCityBuilder {
     poles.instanceMatrix.needsUpdate = true;
     lamps.instanceMatrix.needsUpdate = true;
     halos.instanceMatrix.needsUpdate = true;
-    group.add(poles, lamps, halos);
 
+    // Subtle warm wet-asphalt streetlamp light pools right below each pole
+    const poolGeo = new THREE.PlaneGeometry(7.2, 7.2);
+    poolGeo.rotateX(-Math.PI / 2);
+    const poolMat = new THREE.MeshBasicMaterial({
+      map: haloTex,
+      color: '#ffd99e',
+      transparent: true,
+      opacity: 0.15,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false
+    });
+    const pools = new THREE.InstancedMesh(poolGeo, poolMat, positions.length);
+    for (let i = 0; i < positions.length; i++) {
+      const p = positions[i];
+      const armIn = -p.side * 2.2;
+      const cos = Math.cos(p.yaw);
+      const sin = Math.sin(p.yaw);
+      dummy.position.set(p.x + cos * armIn, p.y + 0.035, p.z - sin * armIn);
+      dummy.rotation.set(0, p.yaw, 0);
+      dummy.scale.set(1, 1, 1);
+      dummy.updateMatrix();
+      pools.setMatrixAt(i, dummy.matrix);
+    }
+    pools.instanceMatrix.needsUpdate = true;
+
+    group.add(poles, lamps, halos, pools);
+
+    return group;
+  }
+
+  private buildTrafficSignals(track: Track): THREE.Group {
+    const group = new THREE.Group();
+    const totalLen = track.getTotalLength();
+    const fracs = [0.06, 0.15, 0.34, 0.58, 0.72, 0.88];
+    const metalMat = new THREE.MeshStandardMaterial({
+      color: '#252c38',
+      metalness: 0.8,
+      roughness: 0.32
+    });
+    const housingMat = new THREE.MeshStandardMaterial({
+      color: '#181c24',
+      roughness: 0.5
+    });
+    const greenMat = new THREE.MeshBasicMaterial({ color: '#00ff88' });
+    const amberMat = new THREE.MeshBasicMaterial({ color: '#ffaa00' });
+
+    for (let i = 0; i < fracs.length; i++) {
+      const sp = track.sampleByDistance(totalLen * fracs[i]);
+      if (sp.inTunnel || sp.point.y > 2) continue;
+      const g = new THREE.Group();
+      const yaw = Math.atan2(-sp.tangent.x, -sp.tangent.z);
+      g.position.set(sp.point.x, sp.point.y, sp.point.z);
+      g.rotation.y = yaw;
+
+      const poleX = sp.halfWidth + 1.4;
+      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.18, 7.0, 6), metalMat);
+      pole.position.set(poleX, 3.5, 0);
+      const arm = new THREE.Mesh(new THREE.BoxGeometry(10.5, 0.22, 0.22), metalMat);
+      arm.position.set(poleX - 5.2, 6.8, 0);
+      g.add(pole, arm);
+
+      for (const offset of [-2.2, -5.8, -9.0]) {
+        const box = new THREE.Mesh(new THREE.BoxGeometry(0.45, 1.15, 0.42), housingMat);
+        box.position.set(poleX + offset, 6.2, 0);
+        const lens = new THREE.Mesh(
+          new THREE.CircleGeometry(0.14, 10),
+          i % 3 === 0 ? amberMat : greenMat
+        );
+        lens.position.set(poleX + offset, i % 3 === 0 ? 6.2 : 5.88, 0.22);
+        g.add(box, lens);
+      }
+      group.add(g);
+    }
     return group;
   }
 

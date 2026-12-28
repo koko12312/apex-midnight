@@ -101,9 +101,6 @@ export const CAR_ROSTER: CarSpec[] = [
     hasPopupHeadlights: true,
     defaultColor: '#d41c24',
     glbPath: './assets/cars/miata.glb',
-    rigOverride: {
-      rotationYOffset: Math.PI
-    },
     body: {
       length: 3.95,
       width: 1.68,

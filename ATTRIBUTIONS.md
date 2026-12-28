@@ -3,6 +3,8 @@
 ## Real-World Map Data
 - **Downtown Miami / Biscayne Bay Building Footprints & Arterial Roads:**
   - Data sourced from **OpenStreetMap** via Overpass API (`© OpenStreetMap contributors`, licensed under ODbL 1.0).
+- **Downtown Miami Aerial Ground Mosaic:**
+  - Satellite tile imagery sourced via Esri World Imagery (`© Esri, Maxar, Earthstar Geographics`), night-color-graded for offline use.
 
 ## Photorealistic PBR Textures & 360° HDRIs
 - **Poly Haven** (`https://polyhaven.com`, licensed under **CC0 1.0 Public Domain**):

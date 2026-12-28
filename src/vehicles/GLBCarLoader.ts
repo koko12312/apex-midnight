@@ -15,7 +15,7 @@ const WHEEL_NAME_REGEX = /wheel|tire|tyre|rim|fl|fr|rl|rr/i;
 const WHEEL_EXCLUDE_REGEX = /steering|wheelhouse|arch|well|fender|caliper|brake|hubcap_logo/i;
 const PAINT_NAME_REGEX = /paint|body|carpaint|chassis|exterior|coat|shell|red|blue|color/i;
 const PAINT_EXCLUDE_REGEX =
-  /glass|window|windshield|windscreen|tire|tyre|rubber|interior|seat|dash|chrome|mirror|light|lamp|lens|brake|caliper|grille|grill|exhaust|plate|logo|badge|emblem|carbon|rim|wheel|trim|plastic|underbody|floor/i;
+  /glass|window|windshield|windscreen|tire|tyre|rubber|interior|seat|dash|chrome|mirror|light|lamp|lens|brake|caliper|grille|grill|exhaust|plate|logo|badge|emblem|carbon|rim|wheel|trim|plastic|underbody|floor|soft_top|watanabe|rotor|lug|hub/i;
 const GLASS_NAME_REGEX = /glass|window|windshield|windscreen|tint/i;
 const POPUP_NAME_REGEX =
   /headlight\(simple\)|headlight_l|headlight_r|popup|pop_up|headlight_lid/i;
@@ -574,6 +574,8 @@ export async function loadCustomGLBCar(
       pivot.add(spinGroup);
       wheelMeshes.push(spinGroup);
 
+      // CRITICAL: update world matrices before attach() so wheel mesh local origin centers at (0,0,0) inside spinGroup!
+      root.updateMatrixWorld(true);
       for (const n of nodes) {
         spinGroup.attach(n);
       }
@@ -664,7 +666,7 @@ export async function loadCustomGLBCar(
   const frontLampZ = spec.rigOverride?.lampZ?.[0] ?? finalBox.min.z - 0.01;
   const rearLampZ = spec.rigOverride?.lampZ?.[1] ?? finalBox.max.z + 0.01;
   const tailY = Math.max(0.42, finalSize.y * 0.56);
-  const tailX = finalSize.x * 0.32;
+  const tailX = finalSize.x * 0.27;
 
   const taillightMat = new THREE.MeshStandardMaterial({
     color: '#3a0408',
@@ -677,7 +679,7 @@ export async function loadCustomGLBCar(
   });
   ownedMaterials.add(taillightMat);
 
-  const tailGlowGeo = new THREE.BoxGeometry(finalSize.x * 0.22, 0.055, 0.025);
+  const tailGlowGeo = new THREE.BoxGeometry(finalSize.x * 0.15, 0.042, 0.022);
   ownedGeometries.add(tailGlowGeo);
 
   const tailLeft = new THREE.Mesh(tailGlowGeo, taillightMat);
@@ -775,14 +777,17 @@ export async function loadCustomGLBCar(
   let hasUpdatedDriving = false;
 
   const applyPopupRotation = (progress: number): void => {
-    const openAngle = -0.62 * progress;
+    // Blender-rigged popup_L / popup_R are modeled OPEN at rotation 0 around rear hood hinge.
+    // Rotating by -(1 - progress) * 0.65 rad around X folds the painted top lids flush into the hood!
+    const closedFoldRad = -0.65 * (1 - progress);
     for (let i = 0; i < popupNodes.length; i++) {
       const node = popupNodes[i].node;
-      if (/headlight\(simple\)/i.test(node.name)) {
-        // miata.glb models pop-ups raised at rest; smoothly hide when closed
+      if (/^popup_[lr]$/i.test(node.name)) {
+        node.rotation.x = popupNodes[i].closedRotX + closedFoldRad;
+      } else if (/headlight\(simple\)/i.test(node.name)) {
         node.visible = progress > 0.12;
       } else {
-        node.rotation.x = popupNodes[i].closedRotX + openAngle;
+        node.rotation.x = popupNodes[i].closedRotX - 0.62 * progress;
       }
     }
   };

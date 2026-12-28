@@ -16,7 +16,8 @@ export interface RealCityTextures {
   roadMarkingsAlpha: THREE.CanvasTexture;
   curbTexture: THREE.CanvasTexture;
   carbonTexture: THREE.CanvasTexture;
-  buildingTextures: THREE.CanvasTexture[];
+  groundAerial: THREE.Texture;
+  buildingTextures: THREE.Texture[];
   neonSignTextures: THREE.CanvasTexture[];
   smokeSprite: THREE.CanvasTexture;
   sparkSprite: THREE.CanvasTexture;
@@ -807,7 +808,25 @@ export function createRealCityTextures(maxAnisotropy: number): RealCityTextures 
   const roadMarkingsAlpha = createRoadMarkingsAlpha(aniso);
   const curbTexture = createCurbTexture(Math.min(4, aniso));
   const carbonTexture = createCarbonTexture();
-  const buildingTextures = createMiamiBuildingTextures(Math.min(4, aniso));
+
+  // Real night-graded Downtown Miami / Biscayne Bay satellite aerial mosaic
+  const groundAerial = loadPolyHavenTexture(
+    loader,
+    './assets/textures/miami_ground_aerial.jpg',
+    true,
+    aniso,
+    '#0d1524'
+  );
+  groundAerial.wrapS = THREE.ClampToEdgeWrapping;
+  groundAerial.wrapT = THREE.ClampToEdgeWrapping;
+
+  // Photorealistic Miami architectural night facade textures
+  const buildingTextures: THREE.Texture[] = [
+    loadPolyHavenTexture(loader, './assets/textures/miami_glass_tower.jpg', true, Math.min(4, aniso), '#172336'),
+    loadPolyHavenTexture(loader, './assets/textures/miami_artdeco_retail.jpg', true, Math.min(4, aniso), '#1c2030'),
+    loadPolyHavenTexture(loader, './assets/textures/miami_condo_balcony.jpg', true, Math.min(4, aniso), '#202634'),
+    loadPolyHavenTexture(loader, './assets/textures/miami_concrete_office.jpg', true, Math.min(4, aniso), '#1d222c')
+  ];
 
   const neonSignTextures = [
     createMiamiSignTexture(
@@ -863,6 +882,7 @@ export function createRealCityTextures(maxAnisotropy: number): RealCityTextures 
     roadMarkingsAlpha,
     curbTexture,
     carbonTexture,
+    groundAerial,
     buildingTextures,
     neonSignTextures,
     smokeSprite,
@@ -883,6 +903,7 @@ export function createRealCityTextures(maxAnisotropy: number): RealCityTextures 
       roadMarkingsAlpha.dispose();
       curbTexture.dispose();
       carbonTexture.dispose();
+      groundAerial.dispose();
       for (const t of buildingTextures) t.dispose();
       for (const t of neonSignTextures) t.dispose();
       smokeSprite.dispose();
