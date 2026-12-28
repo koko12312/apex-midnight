@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+import { RGBELoader } from 'three/examples/jsm/loaders/RGBELoader.js';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
@@ -31,8 +32,8 @@ import {
 } from '../vehicles/CarMeshBuilder';
 import { loadCustomGLBCar } from '../vehicles/GLBCarLoader';
 import { GarageFocus, GarageScene } from '../vehicles/GarageScene';
-import { CityBuilder } from '../world/CityBuilder';
-import { CityTextures, createCityTextures } from '../world/ProceduralTextures';
+import { OSMCityBuilder, OSMMapData } from '../world/OSMCityBuilder';
+import { RealCityTextures, createRealCityTextures } from '../world/RealTextures';
 import { SpeedTrap, Track } from '../world/Track';
 import { ChaseCamera } from './ChaseCamera';
 
@@ -62,6 +63,8 @@ export class GameEngine {
   private readonly uiRoot: HTMLElement;
   private readonly renderer: THREE.WebGLRenderer;
   private readonly envRT: THREE.WebGLRenderTarget;
+  private garageEnvRT: THREE.WebGLRenderTarget | null = null;
+  private cityEnvRT: THREE.WebGLRenderTarget | null = null;
 
   private readonly saveManager: SaveManager;
   private readonly audio: AudioEngine;
@@ -71,7 +74,9 @@ export class GameEngine {
   private readonly hud: HUD;
   private readonly menuUI: MenuAndGarageUI;
 
-  private textures: CityTextures | null = null;
+  private textures: RealCityTextures | null = null;
+  private osmData: OSMMapData | null = null;
+  private osmPromise: Promise<OSMMapData | null> | null = null;
   private track: Track | null = null;
   private raceScene: THREE.Scene | null = null;
   private raceCamera: THREE.PerspectiveCamera | null = null;
@@ -101,6 +106,7 @@ export class GameEngine {
   private raceElapsedMs = 0;
   private lapStartMs = 0;
   private currentLap = 1;
+  private hasPassedLapMidpoint = false;
   private playerLapProgressS = 0;
   private playerTotalProgress = 0;
   private bestSessionLapMs: number | null = null;
@@ -133,7 +139,7 @@ export class GameEngine {
     });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.15;
+    this.renderer.toneMappingExposure = 1.0;
     this.applyQualityToRenderer(settings.quality);
 
     // Environment reflection map for clearcoat metallic car paint
@@ -148,8 +154,10 @@ export class GameEngine {
     this.chaseCam = new ChaseCamera();
 
     this.garageScene = new GarageScene();
-    this.garageScene.scene.environment = this.envRT.texture;
+    this.garageScene.setEnvironment(this.envRT.texture);
     this.garageCleanup = this.garageScene.attachPointerControls(this.canvas);
+    this.loadRealHDRIs();
+    this.preloadOSMMap();
 
     this.hud = new HUD(this.uiRoot, this.input, {
       onCycleCamera: () => {
@@ -347,9 +355,9 @@ export class GameEngine {
         this.renderPass = new RenderPass(scene, camera);
         this.bloomPass = new UnrealBloomPass(
           new THREE.Vector2(w, h),
-          quality === 'high' ? 0.55 : 0.38,
-          0.45,
-          0.78
+          quality === 'high' ? 0.3 : 0.2,
+          0.35,
+          1.05
         );
         const outputPass = new OutputPass();
         this.composer.addPass(this.renderPass);
@@ -361,7 +369,7 @@ export class GameEngine {
         this.composer = null;
       }
     } else if (this.bloomPass) {
-      this.bloomPass.strength = quality === 'high' ? 0.55 : 0.38;
+      this.bloomPass.strength = quality === 'high' ? 0.3 : 0.2;
     }
   }
 
@@ -379,46 +387,99 @@ export class GameEngine {
     }
   }
 
+  private loadRealHDRIs(): void {
+    const rgbe = new RGBELoader();
+    const pmrem = new THREE.PMREMGenerator(this.renderer);
+    pmrem.compileEquirectangularShader();
+
+    rgbe.load(
+      './assets/hdri/golden_bay_1k.hdr',
+      (tex) => {
+        tex.mapping = THREE.EquirectangularReflectionMapping;
+        this.garageEnvRT = pmrem.fromEquirectangular(tex);
+        tex.dispose();
+        this.garageScene.setEnvironment(this.garageEnvRT.texture);
+      },
+      undefined,
+      () => {
+        // Fallback RoomEnvironment already active
+      }
+    );
+
+    rgbe.load(
+      './assets/hdri/shanghai_bund_1k.hdr',
+      (tex) => {
+        tex.mapping = THREE.EquirectangularReflectionMapping;
+        this.cityEnvRT = pmrem.fromEquirectangular(tex);
+        tex.dispose();
+        if (this.raceScene) {
+          this.raceScene.environment = this.cityEnvRT.texture;
+          this.raceScene.background = this.cityEnvRT.texture;
+          this.raceScene.backgroundBlurriness = 0.08;
+          this.raceScene.backgroundIntensity = 0.72;
+        }
+      },
+      undefined,
+      () => {
+        // Fallback environment already active
+      }
+    );
+  }
+
+  private preloadOSMMap(): Promise<OSMMapData | null> {
+    if (!this.osmPromise) {
+      this.osmPromise = fetch('./assets/map/miami_osm.json')
+        .then((res) => (res.ok ? (res.json() as Promise<OSMMapData>) : null))
+        .then((data) => {
+          this.osmData = data;
+          return data;
+        })
+        .catch(() => null);
+    }
+    return this.osmPromise;
+  }
+
+  private ensureTextures(): RealCityTextures {
+    if (!this.textures) {
+      const maxAniso = Math.min(8, this.renderer.capabilities.getMaxAnisotropy());
+      this.textures = createRealCityTextures(maxAniso);
+    }
+    return this.textures;
+  }
+
+  private async loadCarRig(
+    carId: string,
+    isPlayer: boolean,
+    overrideVisuals?: ReturnType<SaveManager['getVisuals']>,
+    overrideTuning?: ReturnType<SaveManager['getTuning']>
+  ): Promise<CarRig> {
+    const spec = getCarSpec(carId);
+    const visuals = overrideVisuals ?? this.saveManager.getVisuals(carId);
+    const tuning = overrideTuning ?? this.saveManager.getTuning(carId);
+    const textures = this.ensureTextures();
+    const glbSource = visuals.customGlbDataUrl || spec.glbPath;
+
+    if (glbSource) {
+      try {
+        return await loadCustomGLBCar(
+          glbSource,
+          spec,
+          visuals,
+          tuning,
+          isPlayer,
+          textures.carbonTexture
+        );
+      } catch {
+        // Graceful fallback to procedural chassis if GLB fails
+      }
+    }
+    return buildProceduralCar(spec, visuals, tuning, isPlayer, textures.carbonTexture);
+  }
+
   private async refreshGarageCar(): Promise<void> {
     const token = ++this.garageLoadToken;
     const carId = this.saveManager.getSelectedCarId();
-    const spec = getCarSpec(carId);
-    const visuals = this.saveManager.getVisuals(carId);
-    const tuning = this.saveManager.getTuning(carId);
-
-    if (!this.textures) {
-      this.textures = createCityTextures();
-    }
-
-    let rig: CarRig;
-    if (visuals.customGlbDataUrl) {
-      try {
-        rig = await loadCustomGLBCar(
-          visuals.customGlbDataUrl,
-          spec,
-          visuals,
-          tuning,
-          true,
-          this.textures.carbonTexture
-        );
-      } catch {
-        rig = buildProceduralCar(
-          spec,
-          visuals,
-          tuning,
-          true,
-          this.textures.carbonTexture
-        );
-      }
-    } else {
-      rig = buildProceduralCar(
-        spec,
-        visuals,
-        tuning,
-        true,
-        this.textures.carbonTexture
-      );
-    }
+    const rig = await this.loadCarRig(carId, true);
 
     if (token !== this.garageLoadToken) {
       rig.dispose();
@@ -432,9 +493,10 @@ export class GameEngine {
     this.garageScene.setCarRig(rig);
   }
 
-  private ensureRaceWorld(): void {
-    if (!this.textures) {
-      this.textures = createCityTextures();
+  private async ensureRaceWorld(): Promise<void> {
+    this.ensureTextures();
+    if (!this.osmData) {
+      await this.preloadOSMMap();
     }
     if (!this.track) {
       this.track = new Track();
@@ -445,19 +507,26 @@ export class GameEngine {
     }
     if (!this.raceScene) {
       this.raceScene = new THREE.Scene();
-      this.raceScene.background = new THREE.Color('#050814');
-      this.raceScene.fog = new THREE.FogExp2('#070b1a', 0.0022);
-      this.raceScene.environment = this.envRT.texture;
+      if (this.cityEnvRT) {
+        this.raceScene.background = this.cityEnvRT.texture;
+        this.raceScene.backgroundBlurriness = 0.08;
+        this.raceScene.backgroundIntensity = 0.72;
+        this.raceScene.environment = this.cityEnvRT.texture;
+      } else {
+        this.raceScene.background = new THREE.Color('#050814');
+        this.raceScene.environment = this.envRT.texture;
+      }
+      this.raceScene.fog = new THREE.FogExp2('#070b1a', 0.0018);
 
       const aspect =
         (this.canvas.clientWidth || window.innerWidth) /
         Math.max(1, this.canvas.clientHeight || window.innerHeight);
-      this.raceCamera = new THREE.PerspectiveCamera(60, aspect, 0.25, 1100);
+      this.raceCamera = new THREE.PerspectiveCamera(60, aspect, 0.25, 1400);
 
-      const hemi = new THREE.HemisphereLight('#2a4b8d', '#0b0e18', 0.75);
+      const hemi = new THREE.HemisphereLight('#35589e', '#0c101b', 0.78);
       this.raceScene.add(hemi);
 
-      const dir = new THREE.DirectionalLight('#7ea8ff', 1.15);
+      const dir = new THREE.DirectionalLight('#8eb6ff', 1.2);
       dir.position.set(140, 220, 120);
       dir.castShadow = true;
       dir.shadow.camera.near = 20;
@@ -474,7 +543,7 @@ export class GameEngine {
       this.raceScene.add(dir.target);
       this.dirLight = dir;
 
-      this.effects = new EffectsManager(this.raceScene, this.textures);
+      this.effects = new EffectsManager(this.raceScene, this.ensureTextures());
       this.rebuildCity(q);
     } else if (this.cityQuality !== this.saveManager.getSettings().quality) {
       this.rebuildCity(this.saveManager.getSettings().quality);
@@ -491,8 +560,13 @@ export class GameEngine {
         }
       });
     }
-    const builder = new CityBuilder();
-    this.cityGroup = builder.build(this.track, this.textures, quality);
+    const builder = new OSMCityBuilder();
+    this.cityGroup = builder.build(
+      this.track,
+      this.textures,
+      quality,
+      this.osmData
+    );
     this.raceScene.add(this.cityGroup);
     this.cityQuality = quality;
   }
@@ -514,7 +588,7 @@ export class GameEngine {
 
   private async startMode(mode: GameMode): Promise<void> {
     this.activeMode = mode;
-    this.ensureRaceWorld();
+    await this.ensureRaceWorld();
     if (!this.raceScene || !this.raceCamera || !this.track || !this.textures) return;
 
     this.clearRaceCars();
@@ -532,34 +606,7 @@ export class GameEngine {
     this.playerPhysics = new VehiclePhysics(spec, upgrades, tuning, settings);
     this.audio.setEngineProfile(spec.engineType);
 
-    if (visuals.customGlbDataUrl) {
-      try {
-        this.playerRig = await loadCustomGLBCar(
-          visuals.customGlbDataUrl,
-          spec,
-          visuals,
-          tuning,
-          true,
-          this.textures.carbonTexture
-        );
-      } catch {
-        this.playerRig = buildProceduralCar(
-          spec,
-          visuals,
-          tuning,
-          true,
-          this.textures.carbonTexture
-        );
-      }
-    } else {
-      this.playerRig = buildProceduralCar(
-        spec,
-        visuals,
-        tuning,
-        true,
-        this.textures.carbonTexture
-      );
-    }
+    this.playerRig = await this.loadCarRig(carId, true, visuals, tuning);
     this.raceScene.add(this.playerRig.root);
 
     const gridCount = mode === 'race' ? 6 : 1;
@@ -579,6 +626,7 @@ export class GameEngine {
     this.playerLapProgressS = playerSlot.s;
     this.playerTotalProgress = playerSlot.s - this.track.getTotalLength();
     this.currentLap = 1;
+    this.hasPassedLapMidpoint = false;
     this.raceElapsedMs = 0;
     this.lapStartMs = 0;
     this.bestSessionLapMs = null;
@@ -607,8 +655,9 @@ export class GameEngine {
         ai.reset(slot.x, slot.y, slot.z, slot.yaw, slot.s);
         ai.totalProgress = slot.s - this.track.getTotalLength();
 
-        const aiRig = buildProceduralCar(
-          aiSpec,
+        const aiRig = await this.loadCarRig(
+          aiSpec.id,
+          false,
           aiVis,
           {
             finalDriveOffset: 0,
@@ -618,9 +667,7 @@ export class GameEngine {
             camberRear: -1.2,
             brakeBalance: 0.56,
             driftBias: 0
-          },
-          false,
-          this.textures.carbonTexture
+          }
         );
         aiRig.updateFromState(ai.physics.getState(), 0);
         this.raceScene.add(aiRig.root);
@@ -689,10 +736,15 @@ export class GameEngine {
     const prevS = this.playerLapProgressS;
     const curS = sample.s;
 
+    if (curS > totalLen * 0.35 && curS < totalLen * 0.65) {
+      this.hasPassedLapMidpoint = true;
+    }
+
     // Detect forward wrap across s = 0
     if (prevS > totalLen * 0.78 && curS < totalLen * 0.22) {
-      const lapTime = this.raceElapsedMs - this.lapStartMs;
-      if (this.raceElapsedMs > 5000) {
+      if (this.hasPassedLapMidpoint) {
+        this.hasPassedLapMidpoint = false;
+        const lapTime = this.raceElapsedMs - this.lapStartMs;
         if (this.bestSessionLapMs === null || lapTime < this.bestSessionLapMs) {
           this.bestSessionLapMs = lapTime;
         }
@@ -710,8 +762,6 @@ export class GameEngine {
           });
         }
       }
-    } else if (prevS < totalLen * 0.22 && curS > totalLen * 0.78) {
-      this.currentLap = Math.max(1, this.currentLap - 1);
     }
 
     this.playerLapProgressS = curS;
@@ -1021,6 +1071,9 @@ export class GameEngine {
     this.garageScene.dispose();
     this.effects?.dispose();
     this.textures?.dispose();
+    this.garageEnvRT?.dispose();
+    this.cityEnvRT?.dispose();
+    this.composer?.dispose();
     this.envRT.dispose();
     this.renderer.dispose();
   }

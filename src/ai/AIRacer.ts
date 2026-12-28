@@ -1,6 +1,7 @@
 import {
   createDefaultTuning,
-  createDefaultUpgrades
+  createDefaultUpgrades,
+  interpolateTorque
 } from '../data/cars';
 import { VehiclePhysics } from '../physics/VehiclePhysics';
 import {
@@ -18,8 +19,22 @@ export interface ITrackPath {
   sampleAt(x: number, z: number): TrackSample;
 }
 
+const US_RIGHT_LANE_OFFSET = 2.5;
+const GRAVITY = 9.81;
+
 function clamp(v: number, min: number, max: number): number {
   return v < min ? min : v > max ? max : v;
+}
+
+function estimatePeakHp(spec: CarSpec): number {
+  let peakHp = 100;
+  for (let rpm = spec.idleRpm; rpm <= spec.redlineRpm; rpm += 250) {
+    const tq =
+      interpolateTorque(spec.torqueCurve, rpm) + spec.hybridTorqueNm * 0.72;
+    const hp = (tq * rpm) / 7127;
+    if (hp > peakHp) peakHp = hp;
+  }
+  return peakHp;
 }
 
 const AI_SETTINGS: GameSettings = {
@@ -49,9 +64,11 @@ export class AIRacer {
   public finishTimeMs = 0;
   public skill: number;
 
-  private laneOffset = 0;
-  private targetLaneOffset = 0;
+  private laneOffset = US_RIGHT_LANE_OFFSET;
+  private targetLaneOffset = US_RIGHT_LANE_OFFSET;
   private prevS = 0;
+  private readonly powerToWeight: number;
+  private readonly maxBrakeDecel: number;
   private readonly input: ControlInput = {
     throttle: 0,
     brake: 0,
@@ -76,6 +93,13 @@ export class AIRacer {
     this.visuals = visuals;
     this.skill = clamp(skill, 0.5, 1.15);
 
+    const peakHp = estimatePeakHp(spec);
+    this.powerToWeight = peakHp / Math.max(0.5, spec.massKg / 1000);
+    // Tire-limited & brake-limited usable deceleration (m/s^2)
+    const brakeLimited = spec.brakeForce / Math.max(600, spec.massKg);
+    const tireLimited = spec.tireGrip * GRAVITY * 0.88;
+    this.maxBrakeDecel = clamp(Math.min(brakeLimited, tireLimited), 7.5, 14.5);
+
     const upgrades = createDefaultUpgrades();
     const tuning = createDefaultTuning();
     this.physics = new VehiclePhysics(spec, upgrades, tuning, AI_SETTINGS);
@@ -95,8 +119,8 @@ export class AIRacer {
     this.totalProgress = startS;
     this.finished = false;
     this.finishTimeMs = 0;
-    this.laneOffset = 0;
-    this.targetLaneOffset = 0;
+    this.laneOffset = US_RIGHT_LANE_OFFSET;
+    this.targetLaneOffset = US_RIGHT_LANE_OFFSET;
   }
 
   public update(
@@ -125,8 +149,12 @@ export class AIRacer {
     const rubberMult = clamp(1 + gapMeters / 1600, 0.92, 1.08);
     const effectiveSkill = this.skill * rubberMult;
 
-    // Smooth lane-offset overtaking
-    const maxSafeLane = Math.max(1.5, currentSample.halfWidth - 2.6);
+    const speedMs = state.speedKmh / 3.6;
+
+    // Right-hand US lane preference (+2.5m baseline) with clean left-side overtaking
+    const maxSafeLane = Math.max(1.5, currentSample.halfWidth - 2.4);
+    const preferredCruiseLane = Math.min(US_RIGHT_LANE_OFFSET, maxSafeLane);
+
     const sinY = Math.sin(state.yaw);
     const cosY = Math.cos(state.yaw);
     const fwdX = -sinY;
@@ -134,8 +162,8 @@ export class AIRacer {
     const rightX = cosY;
     const rightZ = -sinY;
 
-    let desiredLane = 0;
-    let closestAheadDist = 26;
+    let desiredLane = preferredCruiseLane;
+    let closestAheadDist = clamp(24 + speedMs * 0.35, 24, 44);
 
     for (let i = 0; i < allPositions.length; i++) {
       const other = allPositions[i];
@@ -147,13 +175,17 @@ export class AIRacer {
 
       if (ahead > -2.5 && ahead < closestAheadDist && Math.abs(lateral) < 3.4) {
         closestAheadDist = ahead;
-        // Steer to the clearer side of the track relative to current lateralOffset
-        if (currentSample.lateralOffset > 0) {
-          desiredLane = -maxSafeLane * 0.65;
-        } else if (currentSample.lateralOffset < 0) {
-          desiredLane = maxSafeLane * 0.65;
+        // Prefer US left-side pass when space exists; fall back to right-hand lane if blocker is far left
+        const otherTrackLateral = currentSample.lateralOffset + lateral;
+        const leftPassLane = otherTrackLateral - 3.6;
+        const rightPassLane = otherTrackLateral + 3.6;
+        if (leftPassLane >= -maxSafeLane) {
+          desiredLane = leftPassLane;
+        } else if (rightPassLane <= maxSafeLane) {
+          desiredLane = rightPassLane;
         } else {
-          desiredLane = lateral >= 0 ? -maxSafeLane * 0.6 : maxSafeLane * 0.6;
+          desiredLane =
+            otherTrackLateral >= 0 ? -maxSafeLane * 0.72 : maxSafeLane * 0.72;
         }
       }
     }
@@ -162,9 +194,8 @@ export class AIRacer {
     const laneBlend = clamp(dt * 2.2, 0, 1);
     this.laneOffset += (this.targetLaneOffset - this.laneOffset) * laneBlend;
 
-    // Pure-pursuit look-ahead (18m - 45m)
-    const speedMs = state.speedKmh / 3.6;
-    const lookAhead = clamp(18 + speedMs * 0.48, 18, 45);
+    // Pure-pursuit look-ahead scaled gracefully across 128 hp -> 903 hp speeds
+    const lookAhead = clamp(16 + speedMs * 0.52, 16, 65);
     const targetSample = track.sampleByDistance(
       (newS + lookAhead) % totalLen
     );
@@ -182,43 +213,89 @@ export class AIRacer {
         ? Math.atan2(localX, Math.max(0.5, localZ))
         : Math.sign(localX || 1) * 1.2;
 
-    const steerCmd = clamp(aimAngle * 2.1, -1, 1);
+    // Slightly calmer steering gain at hypercar speeds to prevent straight-line weave
+    const steerGain = clamp(2.15 - speedMs * 0.0075, 1.35, 2.15);
+    const steerCmd = clamp(aimAngle * steerGain, -1, 1);
 
-    // Curvature speed braking 50m - 110m ahead
-    let maxFutureCurv = Math.abs(targetSample.curvature);
-    const s50 = track.sampleByDistance((newS + 50) % totalLen);
-    const s80 = track.sampleByDistance((newS + 80) % totalLen);
-    const s110 = track.sampleByDistance((newS + 110) % totalLen);
-    maxFutureCurv = Math.max(
-      maxFutureCurv,
-      Math.abs(s50.curvature),
-      Math.abs(s80.curvature),
-      Math.abs(s110.curvature)
+    // Kinematic curvature & braking lookahead scaled to car speed and stopping power
+    const usableDecel = this.maxBrakeDecel * clamp(effectiveSkill, 0.8, 1.08);
+    // Include aero downforce grip contribution at high speed for supercars/hypercars
+    const aeroGripBonus =
+      (0.5 * 1.225 * this.spec.downforceCoeff * this.spec.frontalAreaM2 * speedMs * speedMs) /
+      Math.max(1000, this.spec.massKg * GRAVITY);
+    const cornerLatAccel =
+      (this.spec.tireGrip + aeroGripBonus * 0.65) * 9.8 * effectiveSkill;
+
+    const brakeHorizon = clamp(
+      (speedMs * speedMs) / (2 * usableDecel) + 22,
+      45,
+      210
     );
 
-    // Safe cornering speed from lateral grip & curvature
-    const cornerGrip = this.spec.tireGrip * 10.2 * effectiveSkill;
-    const maxSafeSpeedMs =
-      maxFutureCurv > 0.0025
-        ? Math.sqrt(cornerGrip / maxFutureCurv)
-        : 120;
+    let maxFutureCurv = Math.abs(targetSample.curvature);
+    let requiredEntrySpeed = 135;
 
-    let throttleCmd = clamp(0.88 * effectiveSkill, 0.72, 1.0);
+    // Evaluate 4 lookahead stations along braking horizon
+    for (let i = 1; i <= 4; i++) {
+      const dist = lookAhead + (brakeHorizon - lookAhead) * (i * 0.25);
+      const sampleAhead = track.sampleByDistance((newS + dist) % totalLen);
+      const curv = Math.abs(sampleAhead.curvature);
+      if (curv > maxFutureCurv) {
+        maxFutureCurv = curv;
+      }
+      if (curv > 0.0022) {
+        const vCorner = Math.sqrt(cornerLatAccel / curv);
+        // Kinematics: max speed now that can still decelerate to vCorner in distance `dist`
+        const brakeDist = Math.max(0, dist - 10);
+        const vAllowedNow = Math.sqrt(
+          vCorner * vCorner + 2 * usableDecel * brakeDist
+        );
+        if (vAllowedNow < requiredEntrySpeed) {
+          requiredEntrySpeed = vAllowedNow;
+        }
+      }
+    }
+
+    // Also respect immediate corner speed at current look-ahead target
+    if (Math.abs(targetSample.curvature) > 0.0022) {
+      const vImmediate = Math.sqrt(
+        cornerLatAccel / Math.abs(targetSample.curvature)
+      );
+      if (vImmediate < requiredEntrySpeed) {
+        requiredEntrySpeed = vImmediate;
+      }
+    }
+
+    let throttleCmd = clamp(0.9 * effectiveSkill, 0.74, 1.0);
     let brakeCmd = 0;
 
-    if (speedMs > maxSafeSpeedMs * 1.06) {
-      const overspeed = (speedMs - maxSafeSpeedMs) / Math.max(8, maxSafeSpeedMs);
-      brakeCmd = clamp(overspeed * 1.6, 0.15, 1.0);
+    if (speedMs > requiredEntrySpeed * 1.04) {
+      const overspeed =
+        (speedMs - requiredEntrySpeed) / Math.max(8, requiredEntrySpeed);
+      brakeCmd = clamp(overspeed * 1.75, 0.14, 1.0);
       throttleCmd = 0;
-    } else if (speedMs > maxSafeSpeedMs * 0.94) {
+    } else if (speedMs > requiredEntrySpeed * 0.94) {
       throttleCmd *= 0.45;
+    }
+
+    // High-power RWD corner-exit throttle modulation (keeps 903 hp P1 & 930 Turbo planted)
+    if (
+      brakeCmd === 0 &&
+      this.spec.drivetrain === 'RWD' &&
+      this.powerToWeight > 260
+    ) {
+      const powerFactor = clamp((this.powerToWeight - 260) / 380, 0, 1);
+      const steerLoad = clamp((Math.abs(steerCmd) - 0.3) / 0.65, 0, 1);
+      const slipLoad = clamp((Math.abs(state.driftAngleDeg) - 8) / 22, 0, 1);
+      const modulation = Math.max(steerLoad * 0.38, slipLoad * 0.55) * powerFactor;
+      throttleCmd *= 1 - modulation;
     }
 
     // NOS on straights
     const onStraight =
       Math.abs(steerCmd) < 0.12 &&
-      maxFutureCurv < 0.004 &&
-      state.speedKmh > 90 &&
+      maxFutureCurv < 0.0038 &&
+      state.speedKmh > 85 &&
       state.nitro > 25 &&
       brakeCmd === 0;
 

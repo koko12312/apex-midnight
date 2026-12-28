@@ -31,3 +31,27 @@
 
 - **Step 5 (Done):**
   - Stopped temporary QA dev server and finalized project memory.
+
+- **GitHub Repo & Updatable Signed APK Releases (Done):**
+  - Generated permanent 25-year PKCS12 release keystore (`android/app/apex-midnight-signing.p12`) and wired `signingConfigs.release` + monotonic `VERSION_CODE` / `VERSION_NAME` in `android/app/build.gradle`.
+  - Created GitHub repo `https://github.com/koko12312/apex-midnight` and pushed `main`.
+  - Verified GitHub Actions run `#52386033296` succeeded across all steps and published `ApexMidnight-v1.0.0.3.apk` (3.21 MB) to `https://github.com/koko12312/apex-midnight/releases/tag/v1.0.0.3`.
+
+## v2.0 Upgrade (Real-Life Cars, Factory Telemetry/Audio, Downtown Miami OSM + Poly Haven PBR/HDRI)
+- **Step 1 (Done):**
+  - Downloaded & verified all 9 real-life `.glb` cars (`miata.glb`, `e30_m3.glb`, `s15.glb`, `porsche_930.glb`, `skyline_r34.glb`, `porsche_992.glb`, `ferrari_458.glb`, `centenario.glb`, `mclaren_p1.glb`).
+  - Downloaded & verified Poly Haven CC0 1K HDRIs (`shanghai_bund_1k.hdr`, `golden_bay_1k.hdr`) and PBR texture sets (`asphalt_02`, `asphalt_track`, `concrete_wall_006`, `brick_pavement_02`).
+  - Baked real Downtown Miami / Biscayne Bay OpenStreetMap data (`public/assets/map/miami_osm.json`: 414 real buildings, 264 roads).
+  - Updated `src/types/game.ts`, `src/data/cars.ts`, and `src/state/SaveManager.ts` with real factory specs and save migration.
+
+- **Step 2 & Step 3 (Done):**
+  - Upgraded `VehiclePhysics.ts` & `AIRacer.ts` (real per-car wheelRadiusM, frontalAreaM2, weight distribution, yawInertiaFactor, turbo lag, McLaren P1 hybrid e-motor fill, ATTESA AWD, US right-hand lane AI).
+  - Built `RealTextures.ts`, updated `Track.ts` (Downtown Miami / Biscayne Bay right-hand loop), and built `OSMCityBuilder.ts` (414 real extruded OSM buildings merged into 4 draw calls + Poly Haven PBR asphalt/concrete/brick + Biscayne Bay water + Miami palms).
+  - Upgraded `GLBCarLoader.ts` (GLB caching, auto orientation/scaling, 4-wheel separation, clearcoat paint override, Miata pop-up headlights), `GarageScene.ts` (Poly Haven `golden_bay_1k.hdr` IBL), and `AudioEngine.ts` (12 authentic firing-order engine profiles).
+  - Upgraded `MenuAndGarageUI.ts` & `styles.css` (real car year/engine/transmission/notes, Miata pop-up toggle, attributions, mobile tachometer fix).
+  - Integrated into `GameEngine.ts`, bumped `package.json` to `1.1.0`, passed `tsc --noEmit` and `vite build`.
+
+- **Step 4 (Done — Expert Review 8.4 / 10):**
+  - Cycle 1 QA + Expert Review scored **6.8 / 10** and caught 5 root causes (missing `root.position`/`rotation.y` sync in `updateFromState`, early lap wrap trigger, Miata/McLaren P1/E30 M3 orientation & stray glow beams, bloom washout, and cone palm trees).
+  - Applied all 5 fixes, rebuilt (`tsc --noEmit`, `vite build`, `cap sync android`), and re-verified live in Chrome (0 JS/WebGL errors, all cars visible & grounded, crisp bloom, arching Miami palm fronds, clean `844×390` mobile HUD).
+  - Cycle 2 Game Dev Expert Review scored **8.4 / 10** — Approved for v1.1.0 APK release.

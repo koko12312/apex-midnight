@@ -1,11 +1,17 @@
 export type Drivetrain = 'FWD' | 'RWD' | 'AWD';
 
 export type EngineType =
+  | 'I4_NA'
   | 'I4_TURBO'
   | 'I6_TT'
+  | 'FLAT6_TURBO'
+  | 'FLAT6_TT'
+  | 'V8_FPC_NA'
   | 'V8_SC'
   | 'V8_TT'
+  | 'V8_TT_HYBRID'
   | 'V10_NA'
+  | 'V12_NA'
   | 'V12_TT';
 
 export type PaintFinish =
@@ -62,8 +68,23 @@ export interface CarBodyProfile {
   style: 'jdm' | 'muscle' | 'skyline' | 'exotic' | 'supercar' | 'hypercar';
 }
 
+export interface CarRigOverride {
+  rotationYOffset?: number;
+  groundOffset?: number;
+  wheelRadius?: [number, number, number, number];
+  wheelPos?: [
+    [number, number, number],
+    [number, number, number],
+    [number, number, number],
+    [number, number, number]
+  ];
+  nitroAnchor?: [[number, number, number], [number, number, number]];
+  lampZ?: [number, number];
+}
+
 export interface CarSpec {
   id: string;
+  year: number;
   name: string;
   brand: string;
   category: string;
@@ -71,6 +92,8 @@ export interface CarSpec {
   drivetrain: Drivetrain;
   awdFrontSplit: number;
   engineType: EngineType;
+  engineCode: string;
+  transmissionName: string;
   torqueCurve: [number, number][];
   idleRpm: number;
   redlineRpm: number;
@@ -82,7 +105,9 @@ export interface CarSpec {
   frontWeightBias: number;
   cgHeight: number;
   dragCoeff: number;
+  frontalAreaM2: number;
   downforceCoeff: number;
+  wheelRadiusM: number;
   tireGrip: number;
   driftGripRatio: number;
   suspensionStiffness: number;
@@ -91,9 +116,17 @@ export interface CarSpec {
   maxSteerAngle: number;
   brakeForce: number;
   turboMaxPsi: number;
+  turboThresholdRpm: number;
+  turboSpoolRate: number;
+  hybridTorqueNm: number;
+  yawInertiaFactor: number;
+  hasPopupHeadlights?: boolean;
   defaultColor: string;
   body: CarBodyProfile;
+  glbPath: string;
   glbUrl?: string;
+  rigOverride?: CarRigOverride;
+  realStatsNote: string;
 }
 
 export interface CarUpgrades {
@@ -121,6 +154,7 @@ export interface CarVisuals {
   windowTint: number;
   headlightColor: string;
   flameColor: string;
+  popupsOpen?: boolean;
   customGlbDataUrl?: string;
 }
 

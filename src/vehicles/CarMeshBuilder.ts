@@ -928,6 +928,9 @@ export function buildProceduralCar(
   function updateFromState(state: VehicleState, dt: number): void {
     const safeDt = Math.min(0.05, Math.max(0, dt));
 
+    root.position.set(state.x, state.y, state.z);
+    root.rotation.y = state.yaw;
+
     bodyGroup.position.y = currentTuning.rideHeightOffset + state.heave;
     bodyGroup.rotation.set(state.pitch, 0, -state.roll);
 

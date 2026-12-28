@@ -1,6 +1,10 @@
 import * as THREE from 'three';
 import { QualityLevel, VehicleState } from '../types/game';
-import { CityTextures } from '../world/ProceduralTextures';
+
+export interface EffectSprites {
+  smokeSprite: THREE.CanvasTexture;
+  sparkSprite: THREE.CanvasTexture;
+}
 
 const MAX_SKID_QUADS = 900;
 const SKID_HALF_WIDTH = 0.14;
@@ -87,7 +91,7 @@ export class EffectsManager {
   private readonly tmpUp = new THREE.Vector3(0, 1, 0);
   private readonly tmpAxisZ = new THREE.Vector3(0, 0, 1);
 
-  constructor(scene: THREE.Scene, textures: CityTextures) {
+  constructor(scene: THREE.Scene, textures: EffectSprites) {
     this.scene = scene;
 
     // 1. Skidmark ring buffer setup

@@ -79,6 +79,7 @@ export class MenuAndGarageUI {
 
   private readonly garageCreditsEl: HTMLDivElement;
   private readonly garageCarTitleEl: HTMLDivElement;
+  private readonly garageCarSubEl: HTMLDivElement;
   private readonly garagePiEl: HTMLDivElement;
   private readonly garageDrawerEl: HTMLDivElement;
   private readonly garageTabsEl: HTMLDivElement;
@@ -143,10 +144,15 @@ export class MenuAndGarageUI {
     this.garageEl.className = 'garage-root hidden';
     this.garageEl.innerHTML = `
       <div class="garage-top">
-        <div style="display:flex;align-items:center;gap:12px;">
+        <div class="garage-top-left">
           <button class="neon-btn sm" data-garage-act="back">BACK</button>
-          <div data-garage="car-title" style="font-family:var(--font-display);font-weight:800;font-size:1.25rem;letter-spacing:0.08em;">CAR</div>
-          <div data-garage="pi-badge"></div>
+          <div class="garage-title-stack">
+            <div class="garage-title-row">
+              <div class="garage-car-title" data-garage="car-title">CAR</div>
+              <div data-garage="pi-badge"></div>
+            </div>
+            <div class="car-telemetry-sub" data-garage="car-sub"></div>
+          </div>
         </div>
         <div style="display:flex;align-items:center;gap:10px;">
           <div class="credits-pill glass-panel" data-garage="credits">0 CR</div>
@@ -179,6 +185,7 @@ export class MenuAndGarageUI {
     this.menuCarBannerEl = this.menuEl.querySelector('[data-menu="car-banner"]') as HTMLDivElement;
     this.garageCreditsEl = this.garageEl.querySelector('[data-garage="credits"]') as HTMLDivElement;
     this.garageCarTitleEl = this.garageEl.querySelector('[data-garage="car-title"]') as HTMLDivElement;
+    this.garageCarSubEl = this.garageEl.querySelector('[data-garage="car-sub"]') as HTMLDivElement;
     this.garagePiEl = this.garageEl.querySelector('[data-garage="pi-badge"]') as HTMLDivElement;
     this.garageDrawerEl = this.garageEl.querySelector('[data-garage="drawer"]') as HTMLDivElement;
     this.garageTabsEl = this.garageEl.querySelector('[data-garage="tabs"]') as HTMLDivElement;
@@ -261,6 +268,10 @@ export class MenuAndGarageUI {
           this.callbacks.onVisualChange(carId, {
             underglowEnabled: val === 'true'
           });
+        } else if (key === 'popupsOpen') {
+          this.callbacks.onVisualChange(carId, {
+            popupsOpen: val === 'true'
+          });
         } else {
           this.callbacks.onVisualChange(carId, { [key]: val } as Partial<CarVisuals>);
         }
@@ -272,7 +283,8 @@ export class MenuAndGarageUI {
           key === 'underglowEnabled' ||
           key === 'underglowColor' ||
           key === 'headlightColor' ||
-          key === 'flameColor'
+          key === 'flameColor' ||
+          key === 'popupsOpen'
         ) {
           this.callbacks.onGarageFocus('lighting');
         } else {
@@ -422,6 +434,11 @@ export class MenuAndGarageUI {
     return `<span class="pi-badge class-${piClass}"><span class="pi-class">${piClass}</span><span class="pi-val">${pi}</span></span>`;
   }
 
+  private formatWeightSplit(frontWeightBias: number): string {
+    const front = Math.round(frontWeightBias * 100);
+    return `${front}/${100 - front}`;
+  }
+
   public showMainMenu(): void {
     this.garageEl.classList.add('hidden');
     this.settingsEl.classList.add('hidden');
@@ -462,16 +479,26 @@ export class MenuAndGarageUI {
     this.menuCreditsEl.textContent = `${credits.toLocaleString()} CR`;
     this.garageCreditsEl.textContent = `${credits.toLocaleString()} CR`;
 
+    const weightSplit = this.formatWeightSplit(spec.frontWeightBias);
+    const fullName = `${spec.year} ${spec.name}`;
+
     this.menuCarBannerEl.innerHTML = `
-      <div>
-        <div style="font-size:0.68rem;letter-spacing:0.14em;color:var(--text-muted);text-transform:uppercase;">SELECTED RIDE</div>
-        <div style="font-family:var(--font-display);font-size:1.2rem;font-weight:800;">${spec.name}</div>
-        <div style="font-size:0.75rem;color:var(--text-muted);">${spec.drivetrain} · ${stats.hp} HP · ${stats.topSpeedKmh} KM/H</div>
+      <div class="menu-car-banner-info">
+        <div class="menu-car-banner-head">
+          <div>
+            <div class="menu-car-kicker">SELECTED RIDE</div>
+            <div class="menu-car-name">${fullName}</div>
+          </div>
+          ${this.renderPiBadge(stats.pi, stats.piClass)}
+        </div>
+        <div class="car-telemetry-sub">${spec.engineCode} · ${spec.transmissionName}</div>
+        <div class="car-spec-pills">${spec.drivetrain} · ${weightSplit} · ${stats.hp} HP · ${stats.topSpeedKmh} KM/H</div>
+        <div class="car-real-note">${spec.realStatsNote}</div>
       </div>
-      ${this.renderPiBadge(stats.pi, stats.piClass)}
     `;
 
-    this.garageCarTitleEl.textContent = spec.name;
+    this.garageCarTitleEl.textContent = fullName;
+    this.garageCarSubEl.textContent = `${spec.engineCode} · ${spec.transmissionName} · ${spec.drivetrain} · ${weightSplit}`;
     this.garagePiEl.innerHTML = this.renderPiBadge(stats.pi, stats.piClass);
 
     if (!this.garageEl.classList.contains('hidden')) {
@@ -500,15 +527,17 @@ export class MenuAndGarageUI {
         this.saveManager.getTuning(car.id)
       );
       const canAfford = credits >= car.price;
+      const weightSplit = this.formatWeightSplit(car.frontWeightBias);
 
       html += `
         <div class="car-list-item ${isSelected ? 'selected' : ''}" data-car-id="${car.id}">
           <div class="car-item-head">
-            <span>${car.name}</span>
+            <span>${car.year} ${car.name}</span>
             ${this.renderPiBadge(stats.pi, stats.piClass)}
           </div>
-          <div style="display:flex;justify-content:space-between;align-items:center;font-size:0.76rem;color:var(--text-muted);">
-            <span>${car.category} · ${car.drivetrain} · ${stats.hp} HP</span>
+          <div class="car-telemetry-sub">${car.engineCode} · ${car.transmissionName}</div>
+          <div style="display:flex;justify-content:space-between;align-items:center;font-size:0.75rem;color:var(--text-muted);">
+            <span>${car.category} · ${car.drivetrain} · ${weightSplit} · ${stats.hp} HP</span>
             <span style="font-weight:700;color:${
               isSelected
                 ? 'var(--cyan)'
@@ -521,6 +550,7 @@ export class MenuAndGarageUI {
               ${isSelected ? 'EQUIPPED' : owned ? 'OWNED' : `${car.price.toLocaleString()} CR`}
             </span>
           </div>
+          <div class="car-real-note">${car.realStatsNote}</div>
         </div>
       `;
     }
@@ -603,7 +633,9 @@ export class MenuAndGarageUI {
 
   private renderVisualsTab(): void {
     const carId = this.saveManager.getSelectedCarId();
+    const spec = getCarSpec(carId);
     const v = this.saveManager.getVisuals(carId);
+    const popupsOpen = Boolean(v.popupsOpen);
 
     const swatchesHtml = PAINT_SWATCHES.map(
       (s) =>
@@ -657,6 +689,16 @@ export class MenuAndGarageUI {
       </div>
 
       <div class="garage-section-title">LIGHTING &amp; GLASS</div>
+      ${
+        spec.hasPopupHeadlights
+          ? `<div class="setting-row">
+        <span>Pop-Up Headlights</span>
+        <button class="chip-btn popup-toggle-btn ${popupsOpen ? 'active' : ''}" data-vis-key="popupsOpen" data-vis-val="${!popupsOpen}">
+          ${popupsOpen ? 'OPEN' : 'CLOSED'}
+        </button>
+      </div>`
+          : ''
+      }
       <div class="setting-row">
         <span>Underglow</span>
         <button class="chip-btn ${v.underglowEnabled ? 'active' : ''}" data-vis-key="underglowEnabled" data-vis-val="${!v.underglowEnabled}">
@@ -828,6 +870,10 @@ export class MenuAndGarageUI {
       <div class="slider-row">
         <div class="slider-head"><span>SFX Volume</span><span data-set-sval="sfxVolume">${Math.round(s.sfxVolume * 100)}%</span></div>
         <input type="range" min="0" max="1" step="0.05" value="${s.sfxVolume}" data-set-slider="sfxVolume" />
+      </div>
+      <div class="settings-attributions">
+        <div class="settings-attributions-title">REAL-WORLD DATA &amp; ATTRIBUTIONS</div>
+        <div class="settings-attributions-text">Map: &copy; OpenStreetMap contributors (Downtown Miami) &middot; PBR/HDRI: Poly Haven (CC0) &middot; 3D Cars: MIT/Open Community Models</div>
       </div>
       <div class="modal-actions">
         <button class="neon-btn primary" data-set-close>CLOSE</button>

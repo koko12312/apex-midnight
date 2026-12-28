@@ -19,34 +19,30 @@ interface ControlNode {
 }
 
 const RAW_CONTROL_NODES: ControlNode[] = [
-  // Start / Finish Downtown Straight (heading -Z)
-  { x: 0, y: 0, z: 215, halfWidth: 12.2 },
-  { x: 0, y: 0, z: 35, halfWidth: 12.2 },
-  { x: 0, y: 0, z: -165, halfWidth: 12.0 },
-  // North-East Sweeper
-  { x: 65, y: 0, z: -305, halfWidth: 11.5 },
-  { x: 225, y: 0, z: -360, halfWidth: 11.5 },
-  // Harbor Drift Hairpins (extra wide 25-26m)
-  { x: 385, y: 0, z: -290, halfWidth: 12.8 },
-  { x: 475, y: 0, z: -135, halfWidth: 13.0 },
-  { x: 325, y: 0, z: -35, halfWidth: 13.0 },
-  { x: 475, y: 0, z: 100, halfWidth: 13.0 },
-  { x: 380, y: 0.5, z: 260, halfWidth: 12.0 },
-  // Expressway Climb -> 11m Elevated Neon Tunnel
-  { x: 235, y: 5.4, z: 375, halfWidth: 11.0 },
-  { x: 65, y: 11.0, z: 415, halfWidth: 10.8 },
-  { x: -135, y: 11.0, z: 415, halfWidth: 10.8 },
-  { x: -325, y: 11.0, z: 340, halfWidth: 10.8 },
-  // West Descent
-  { x: -440, y: 5.5, z: 180, halfWidth: 11.2 },
-  { x: -420, y: 0.4, z: 0, halfWidth: 11.8 },
-  // Waterfront Chicane & Final Sweeper
-  { x: -305, y: 0, z: -115, halfWidth: 11.6 },
-  { x: -205, y: 0, z: 25, halfWidth: 11.5 },
-  { x: -280, y: 0, z: 190, halfWidth: 11.8 },
-  { x: -200, y: 0, z: 315, halfWidth: 12.0 },
-  { x: -80, y: 0, z: 325, halfWidth: 12.2 },
-  { x: 0, y: 0, z: 285, halfWidth: 12.2 }
+  // Start / Finish: Biscayne Blvd Northbound Straight (heading -Z beside Biscayne Bay x > +290)
+  { x: 215, y: 0, z: 200, halfWidth: 12.2 },
+  { x: 215, y: 0, z: -20, halfWidth: 12.2 },
+  { x: 215, y: 0, z: -260, halfWidth: 12.0 },
+  { x: 195, y: 0, z: -430, halfWidth: 11.6 },
+  // I-395 / MacArthur Viaduct On-Ramp Climb
+  { x: 75, y: 5.2, z: -510, halfWidth: 11.0 },
+  // Elevated MacArthur Viaduct & Glowing LED Overpass/Tunnel (y = 11.0m)
+  { x: -105, y: 11.0, z: -515, halfWidth: 10.6 },
+  { x: -305, y: 11.0, z: -465, halfWidth: 10.6 },
+  { x: -445, y: 11.0, z: -315, halfWidth: 10.6 },
+  // West Downtown I-95 Off-Ramp Descent
+  { x: -465, y: 5.4, z: -125, halfWidth: 11.2 },
+  { x: -425, y: 0.35, z: 65, halfWidth: 11.8 },
+  // Miami River Sweep into Brickell Ave High-Rise Canyon (z = +250..+500)
+  { x: -325, y: 0, z: 225, halfWidth: 12.0 },
+  { x: -365, y: 0, z: 385, halfWidth: 12.2 },
+  { x: -235, y: 0, z: 500, halfWidth: 12.0 },
+  { x: -35, y: 0, z: 475, halfWidth: 11.8 },
+  { x: 135, y: 0, z: 505, halfWidth: 12.4 },
+  // Brickell Bay & Flagler St / Bayfront Park Drift Plaza (extra-wide 25m sweepers)
+  { x: 245, y: 0, z: 415, halfWidth: 12.6 },
+  { x: 125, y: 0, z: 325, halfWidth: 12.6 },
+  { x: 215, y: 0, z: 265, halfWidth: 12.2 }
 ];
 
 const LUT_COUNT = 1200;
@@ -188,12 +184,11 @@ export class Track {
       this.checkpoints.push(this.sampleByDistance(s));
     }
 
-    // Speed Traps at iconic high-speed sections
+    // Speed Traps at iconic Downtown Miami / Biscayne Bay sections
     const trapConfigs: { id: string; name: string; frac: number; targetKmh: number }[] = [
-      { id: 'trap_downtown', name: 'Downtown Straight', frac: 0.06, targetKmh: 255 },
-      { id: 'trap_harbor', name: 'Harbor Exit', frac: 0.36, targetKmh: 210 },
-      { id: 'trap_tunnel', name: 'Neon Tunnel', frac: 0.54, targetKmh: 285 },
-      { id: 'trap_bayfront', name: 'Bayfront Sprint', frac: 0.91, targetKmh: 235 }
+      { id: 'trap_biscayne', name: 'BISCAYNE BLVD STRAIGHT', frac: 0.08, targetKmh: 265 },
+      { id: 'trap_viaduct', name: 'MACARTHUR VIADUCT', frac: 0.34, targetKmh: 290 },
+      { id: 'trap_brickell', name: 'BRICKELL CANYON', frac: 0.72, targetKmh: 245 }
     ];
     for (const cfg of trapConfigs) {
       const smp = this.sampleByDistance(cfg.frac * this.totalLength);
@@ -335,9 +330,10 @@ export class Track {
     for (let i = 0; i < count; i++) {
       const row = Math.floor(i / 2);
       const col = i % 2;
-      const s = this.totalLength - 12 - row * 10;
+      // Crisp US right-hand staggered grid on Biscayne Blvd heading -Z
+      const s = this.totalLength - 14 - row * 10.5 - col * 3.6;
       const smp = this.sampleByDistance(s);
-      const lat = col === 0 ? -3.4 : 3.4;
+      const lat = col === 0 ? 3.4 : -3.4;
       const yaw = Math.atan2(-smp.tangent.x, -smp.tangent.z);
 
       grid.push({

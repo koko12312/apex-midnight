@@ -2,88 +2,315 @@ import { EngineType, GameSettings, VehicleState } from '../types/game';
 
 interface EngineProfileConfig {
   cylinders: number;
+  orderScale: number;
   baseWave: OscillatorType;
   harmWave: OscillatorType;
   harmRatio: number;
+  harmGain: number;
+  subRatio: number;
   subGain: number;
   filterBaseHz: number;
   filterMaxHz: number;
+  filterQ: number;
   hasTurbo: boolean;
+  turboGainScale: number;
+  turboPitchBase: number;
+  turboPitchSpan: number;
+  bovStyle: 'none' | 'flutter' | 'wastegate' | 'crisp';
   hasSupercharger: boolean;
+  hasHybridInverter: boolean;
+  hasPdkBurp: boolean;
+  itbBarkGain: number;
   driveAmount: number;
 }
 
 const ENGINE_PROFILES: Record<EngineType, EngineProfileConfig> = {
+  // Miata BP-ZE / E30 M3 S14: crisp 2nd-order NA rasp + ITB intake bark, zero turbo
+  I4_NA: {
+    cylinders: 4,
+    orderScale: 0.56,
+    baseWave: 'sawtooth',
+    harmWave: 'sawtooth',
+    harmRatio: 2.0,
+    harmGain: 0.52,
+    subRatio: 0.5,
+    subGain: 0.24,
+    filterBaseHz: 320,
+    filterMaxHz: 3100,
+    filterQ: 3.1,
+    hasTurbo: false,
+    turboGainScale: 0,
+    turboPitchBase: 1800,
+    turboPitchSpan: 2400,
+    bovStyle: 'none',
+    hasSupercharger: false,
+    hasHybridInverter: false,
+    hasPdkBurp: false,
+    itbBarkGain: 0.12,
+    driveAmount: 24
+  },
+  // Silvia S15 SR20DET: T28 turbo spool + prominent 'stututu' compressor flutter
   I4_TURBO: {
     cylinders: 4,
+    orderScale: 0.55,
     baseWave: 'sawtooth',
     harmWave: 'triangle',
     harmRatio: 2.0,
-    subGain: 0.35,
+    harmGain: 0.44,
+    subRatio: 0.5,
+    subGain: 0.36,
     filterBaseHz: 260,
-    filterMaxHz: 2400,
+    filterMaxHz: 2500,
+    filterQ: 2.4,
     hasTurbo: true,
+    turboGainScale: 0.068,
+    turboPitchBase: 1900,
+    turboPitchSpan: 3600,
+    bovStyle: 'flutter',
     hasSupercharger: false,
-    driveAmount: 22
+    hasHybridInverter: false,
+    hasPdkBurp: false,
+    itbBarkGain: 0,
+    driveAmount: 25
   },
+  // Skyline R34 RB26DETT: silky 3rd-order 8,000 RPM inline-6 scream + twin-turbo spool
   I6_TT: {
     cylinders: 6,
+    orderScale: 0.58,
     baseWave: 'sawtooth',
     harmWave: 'sawtooth',
     harmRatio: 1.5,
-    subGain: 0.4,
-    filterBaseHz: 300,
-    filterMaxHz: 2800,
+    harmGain: 0.55,
+    subRatio: 0.5,
+    subGain: 0.34,
+    filterBaseHz: 310,
+    filterMaxHz: 3400,
+    filterQ: 2.6,
     hasTurbo: true,
+    turboGainScale: 0.06,
+    turboPitchBase: 1750,
+    turboPitchSpan: 3500,
+    bovStyle: 'flutter',
     hasSupercharger: false,
+    hasHybridInverter: false,
+    hasPdkBurp: false,
+    itbBarkGain: 0.03,
     driveAmount: 28
   },
+  // Porsche 930: deep air-cooled boxer pulse + dramatic K27 turbo surge & wastegate bark
+  FLAT6_TURBO: {
+    cylinders: 6,
+    orderScale: 0.5,
+    baseWave: 'sawtooth',
+    harmWave: 'square',
+    harmRatio: 1.333,
+    harmGain: 0.42,
+    subRatio: 0.5,
+    subGain: 0.56,
+    filterBaseHz: 220,
+    filterMaxHz: 2450,
+    filterQ: 2.5,
+    hasTurbo: true,
+    turboGainScale: 0.072,
+    turboPitchBase: 1450,
+    turboPitchSpan: 3800,
+    bovStyle: 'wastegate',
+    hasSupercharger: false,
+    hasHybridInverter: false,
+    hasPdkBurp: false,
+    itbBarkGain: 0,
+    driveAmount: 34
+  },
+  // Porsche 992: tight modern boxer growl + snappy PDK shift burp
+  FLAT6_TT: {
+    cylinders: 6,
+    orderScale: 0.54,
+    baseWave: 'sawtooth',
+    harmWave: 'triangle',
+    harmRatio: 1.5,
+    harmGain: 0.48,
+    subRatio: 0.5,
+    subGain: 0.46,
+    filterBaseHz: 270,
+    filterMaxHz: 3000,
+    filterQ: 2.3,
+    hasTurbo: true,
+    turboGainScale: 0.045,
+    turboPitchBase: 1850,
+    turboPitchSpan: 3000,
+    bovStyle: 'crisp',
+    hasSupercharger: false,
+    hasHybridInverter: false,
+    hasPdkBurp: true,
+    itbBarkGain: 0,
+    driveAmount: 28
+  },
+  // Ferrari 458 Italia: razor-sharp flat-plane crank 9,000 RPM shriek
+  V8_FPC_NA: {
+    cylinders: 8,
+    orderScale: 0.62,
+    baseWave: 'sawtooth',
+    harmWave: 'sawtooth',
+    harmRatio: 2.0,
+    harmGain: 0.64,
+    subRatio: 0.5,
+    subGain: 0.22,
+    filterBaseHz: 420,
+    filterMaxHz: 4600,
+    filterQ: 3.4,
+    hasTurbo: false,
+    turboGainScale: 0,
+    turboPitchBase: 1800,
+    turboPitchSpan: 2400,
+    bovStyle: 'none',
+    hasSupercharger: false,
+    hasHybridInverter: false,
+    hasPdkBurp: true,
+    itbBarkGain: 0.08,
+    driveAmount: 30
+  },
+  // Supercharged cross-plane V8 rumble + loud blower whine
   V8_SC: {
     cylinders: 8,
+    orderScale: 0.52,
     baseWave: 'sawtooth',
     harmWave: 'square',
     harmRatio: 0.5,
+    harmGain: 0.5,
+    subRatio: 0.5,
     subGain: 0.65,
     filterBaseHz: 210,
-    filterMaxHz: 2100,
+    filterMaxHz: 2150,
+    filterQ: 2.1,
     hasTurbo: false,
+    turboGainScale: 0,
+    turboPitchBase: 1600,
+    turboPitchSpan: 2400,
+    bovStyle: 'none',
     hasSupercharger: true,
+    hasHybridInverter: false,
+    hasPdkBurp: false,
+    itbBarkGain: 0,
     driveAmount: 36
   },
+  // Twin-turbo V8 growl
   V8_TT: {
     cylinders: 8,
+    orderScale: 0.54,
     baseWave: 'sawtooth',
     harmWave: 'triangle',
     harmRatio: 1.5,
+    harmGain: 0.46,
+    subRatio: 0.5,
     subGain: 0.52,
     filterBaseHz: 250,
-    filterMaxHz: 2600,
+    filterMaxHz: 2700,
+    filterQ: 2.2,
     hasTurbo: true,
+    turboGainScale: 0.052,
+    turboPitchBase: 1700,
+    turboPitchSpan: 3200,
+    bovStyle: 'crisp',
     hasSupercharger: false,
+    hasHybridInverter: false,
+    hasPdkBurp: true,
+    itbBarkGain: 0,
     driveAmount: 32
   },
+  // McLaren P1: twin-turbo V8 roar + high-pitched electric motor inverter whine
+  V8_TT_HYBRID: {
+    cylinders: 8,
+    orderScale: 0.57,
+    baseWave: 'sawtooth',
+    harmWave: 'sawtooth',
+    harmRatio: 1.5,
+    harmGain: 0.5,
+    subRatio: 0.5,
+    subGain: 0.45,
+    filterBaseHz: 290,
+    filterMaxHz: 3300,
+    filterQ: 2.5,
+    hasTurbo: true,
+    turboGainScale: 0.056,
+    turboPitchBase: 2000,
+    turboPitchSpan: 3600,
+    bovStyle: 'wastegate',
+    hasSupercharger: false,
+    hasHybridInverter: true,
+    hasPdkBurp: true,
+    itbBarkGain: 0,
+    driveAmount: 32
+  },
+  // Naturally aspirated V10 wail
   V10_NA: {
     cylinders: 10,
+    orderScale: 0.58,
     baseWave: 'sawtooth',
     harmWave: 'sawtooth',
     harmRatio: 2.0,
-    subGain: 0.32,
+    harmGain: 0.56,
+    subRatio: 0.5,
+    subGain: 0.3,
     filterBaseHz: 380,
-    filterMaxHz: 3800,
+    filterMaxHz: 4000,
+    filterQ: 2.9,
     hasTurbo: false,
+    turboGainScale: 0,
+    turboPitchBase: 1800,
+    turboPitchSpan: 2400,
+    bovStyle: 'none',
     hasSupercharger: false,
-    driveAmount: 26
+    hasHybridInverter: false,
+    hasPdkBurp: true,
+    itbBarkGain: 0.06,
+    driveAmount: 27
   },
+  // Lamborghini Centenario: rich 6th-order 8,600 RPM V12 orchestral howl
+  V12_NA: {
+    cylinders: 12,
+    orderScale: 0.6,
+    baseWave: 'sawtooth',
+    harmWave: 'sawtooth',
+    harmRatio: 2.0,
+    harmGain: 0.62,
+    subRatio: 0.5,
+    subGain: 0.32,
+    filterBaseHz: 410,
+    filterMaxHz: 4800,
+    filterQ: 3.2,
+    hasTurbo: false,
+    turboGainScale: 0,
+    turboPitchBase: 1800,
+    turboPitchSpan: 2400,
+    bovStyle: 'none',
+    hasSupercharger: false,
+    hasHybridInverter: false,
+    hasPdkBurp: true,
+    itbBarkGain: 0.07,
+    driveAmount: 29
+  },
+  // Twin-turbo V12 exotic scream
   V12_TT: {
     cylinders: 12,
+    orderScale: 0.57,
     baseWave: 'sawtooth',
     harmWave: 'triangle',
     harmRatio: 2.5,
+    harmGain: 0.5,
+    subRatio: 0.5,
     subGain: 0.38,
     filterBaseHz: 360,
     filterMaxHz: 4200,
+    filterQ: 2.6,
     hasTurbo: true,
+    turboGainScale: 0.05,
+    turboPitchBase: 1850,
+    turboPitchSpan: 3400,
+    bovStyle: 'crisp',
     hasSupercharger: false,
+    hasHybridInverter: false,
+    hasPdkBurp: true,
+    itbBarkGain: 0,
     driveAmount: 30
   }
 };
@@ -116,11 +343,19 @@ export class AudioEngine {
   private engineFilter: BiquadFilterNode | null = null;
   private engineOutGain: GainNode | null = null;
 
-  // Turbo / Supercharger
+  // ITB intake bark resonance (noise-fed bandpass for high-rev NA engines)
+  private itbSource: AudioBufferSourceNode | null = null;
+  private itbFilter: BiquadFilterNode | null = null;
+  private itbGain: GainNode | null = null;
+
+  // Turbo / Supercharger / Hybrid Inverter
   private turboOsc: OscillatorNode | null = null;
   private turboGain: GainNode | null = null;
   private scOsc: OscillatorNode | null = null;
   private scGain: GainNode | null = null;
+  private evOsc: OscillatorNode | null = null;
+  private evOscHarm: OscillatorNode | null = null;
+  private evGain: GainNode | null = null;
 
   // Shared noise buffer & continuous loops (tire screech + NOS jet)
   private noiseBuffer: AudioBuffer | null = null;
@@ -132,17 +367,20 @@ export class AudioEngine {
   private nosFilter: BiquadFilterNode | null = null;
   private nosGain: GainNode | null = null;
 
-  private currentProfile: EngineProfileConfig = ENGINE_PROFILES.I4_TURBO;
+  private currentProfile: EngineProfileConfig = ENGINE_PROFILES.I4_NA;
   private initialized = false;
   private prevThrottle = 0;
   private prevTurboPsi = 0;
+  private prevGear = 1;
   private lastBackfireMs = 0;
   private lastBovMs = 0;
 
   private ensureContext(): AudioContext | null {
     if (typeof window === 'undefined') return null;
     if (!this.ctx) {
-      const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       if (!AudioCtx) return null;
       this.ctx = new AudioCtx();
     }
@@ -210,6 +448,21 @@ export class AudioEngine {
     this.oscHarmonic.start();
     this.oscSub.start();
 
+    // ITB induction bark channel (for NA engines like Miata BP-ZE, E30 S14, 458, Centenario)
+    this.itbSource = ctx.createBufferSource();
+    this.itbSource.buffer = this.noiseBuffer;
+    this.itbSource.loop = true;
+    this.itbFilter = ctx.createBiquadFilter();
+    this.itbFilter.type = 'bandpass';
+    this.itbFilter.frequency.value = 950;
+    this.itbFilter.Q.value = 3.2;
+    this.itbGain = ctx.createGain();
+    this.itbGain.gain.value = 0;
+    this.itbSource.connect(this.itbFilter);
+    this.itbFilter.connect(this.itbGain);
+    this.itbGain.connect(this.engineBusGain);
+    this.itbSource.start();
+
     // Turbo spool oscillator
     this.turboOsc = ctx.createOscillator();
     this.turboOsc.type = 'sine';
@@ -229,6 +482,24 @@ export class AudioEngine {
     this.scOsc.connect(this.scGain);
     this.scGain.connect(this.engineBusGain);
     this.scOsc.start();
+
+    // Hybrid electric motor inverter whine (McLaren P1 IPAS)
+    this.evOsc = ctx.createOscillator();
+    this.evOsc.type = 'sine';
+    this.evOsc.frequency.value = 1200;
+    this.evOscHarm = ctx.createOscillator();
+    this.evOscHarm.type = 'triangle';
+    this.evOscHarm.frequency.value = 2400;
+    this.evGain = ctx.createGain();
+    this.evGain.gain.value = 0;
+    const evHarmTrim = ctx.createGain();
+    evHarmTrim.gain.value = 0.35;
+    this.evOsc.connect(this.evGain);
+    this.evOscHarm.connect(evHarmTrim);
+    evHarmTrim.connect(this.evGain);
+    this.evGain.connect(this.engineBusGain);
+    this.evOsc.start();
+    this.evOscHarm.start();
 
     // Tire screech loop
     this.screechSource = ctx.createBufferSource();
@@ -264,10 +535,21 @@ export class AudioEngine {
   }
 
   private applyProfileToNodes(): void {
-    if (!this.oscPrimary || !this.oscHarmonic || !this.engineShaper || !this.subGainNode) return;
+    if (
+      !this.oscPrimary ||
+      !this.oscHarmonic ||
+      !this.engineShaper ||
+      !this.subGainNode ||
+      !this.harmGainNode ||
+      !this.engineFilter
+    ) {
+      return;
+    }
     this.oscPrimary.type = this.currentProfile.baseWave;
     this.oscHarmonic.type = this.currentProfile.harmWave;
+    this.harmGainNode.gain.value = this.currentProfile.harmGain;
     this.subGainNode.gain.value = this.currentProfile.subGain;
+    this.engineFilter.Q.value = this.currentProfile.filterQ;
     this.engineShaper.curve = makeDistortionCurve(this.currentProfile.driveAmount);
   }
 
@@ -279,7 +561,7 @@ export class AudioEngine {
   }
 
   setEngineProfile(engineType: EngineType): void {
-    this.currentProfile = ENGINE_PROFILES[engineType] ?? ENGINE_PROFILES.I4_TURBO;
+    this.currentProfile = ENGINE_PROFILES[engineType] ?? ENGINE_PROFILES.I4_NA;
     this.applyProfileToNodes();
   }
 
@@ -301,50 +583,88 @@ export class AudioEngine {
       return;
     }
 
+    const p = this.currentProfile;
+
     // Engine fundamental firing frequency
-    const firingHz = Math.max(
-      24,
-      (state.rpm / 60) * (this.currentProfile.cylinders * 0.5) * 0.55
-    );
-    this.oscPrimary?.frequency.setTargetAtTime(firingHz, now, 0.025);
-    this.oscHarmonic?.frequency.setTargetAtTime(firingHz * this.currentProfile.harmRatio, now, 0.025);
-    this.oscSub?.frequency.setTargetAtTime(firingHz * 0.5, now, 0.025);
+    const firingHz = Math.max(24, (state.rpm / 60) * (p.cylinders * 0.5) * p.orderScale);
+    this.oscPrimary?.frequency.setTargetAtTime(firingHz, now, 0.024);
+    this.oscHarmonic?.frequency.setTargetAtTime(firingHz * p.harmRatio, now, 0.024);
+    this.oscSub?.frequency.setTargetAtTime(firingHz * p.subRatio, now, 0.024);
 
-    const load = Math.max(0, Math.min(1, state.throttle * 0.8 + (state.rpm / 9000) * 0.25));
-    const cutoff =
-      this.currentProfile.filterBaseHz +
-      (this.currentProfile.filterMaxHz - this.currentProfile.filterBaseHz) * load;
-    this.engineFilter?.frequency.setTargetAtTime(cutoff, now, 0.03);
-    this.engineOutGain?.gain.setTargetAtTime(0.18 + load * 0.22, now, 0.03);
+    const rpmNorm = Math.max(0, Math.min(1, state.rpm / 9000));
+    const load = Math.max(0, Math.min(1, state.throttle * 0.78 + rpmNorm * 0.28));
+    const cutoff = p.filterBaseHz + (p.filterMaxHz - p.filterBaseHz) * load;
+    this.engineFilter?.frequency.setTargetAtTime(cutoff, now, 0.028);
+    this.engineOutGain?.gain.setTargetAtTime(0.18 + load * 0.22, now, 0.028);
 
-    // Turbo spool + Blow-off valve flutter
-    if (this.currentProfile.hasTurbo && state.turboPsi > 0.2) {
+    // ITB intake bark for naturally aspirated engines (Miata, E30 M3, 458, Centenario)
+    if (p.itbBarkGain > 0 && state.throttle > 0.15) {
+      const itbHz = 520 + rpmNorm * 1950;
+      this.itbFilter?.frequency.setTargetAtTime(itbHz, now, 0.03);
+      this.itbGain?.gain.setTargetAtTime(
+        p.itbBarkGain * state.throttle * (0.35 + rpmNorm * 0.65),
+        now,
+        0.03
+      );
+    } else {
+      this.itbGain?.gain.setTargetAtTime(0, now, 0.04);
+    }
+
+    // Turbo spool + Blow-off valve / compressor flutter / wastegate bark
+    if (p.hasTurbo && state.turboPsi > 0.25) {
       const psiNorm = Math.min(1, state.turboPsi / 22);
-      this.turboOsc?.frequency.setTargetAtTime(1600 + psiNorm * 3400, now, 0.04);
-      this.turboGain?.gain.setTargetAtTime(psiNorm * 0.055, now, 0.04);
+      this.turboOsc?.frequency.setTargetAtTime(
+        p.turboPitchBase + psiNorm * p.turboPitchSpan,
+        now,
+        0.04
+      );
+      this.turboGain?.gain.setTargetAtTime(psiNorm * p.turboGainScale, now, 0.04);
     } else {
       this.turboGain?.gain.setTargetAtTime(0, now, 0.05);
     }
 
     const nowMs = performance.now();
     if (
-      this.currentProfile.hasTurbo &&
-      this.prevThrottle > 0.55 &&
-      state.throttle < 0.2 &&
-      this.prevTurboPsi > 4.5 &&
-      nowMs - this.lastBovMs > 420
+      p.hasTurbo &&
+      p.bovStyle !== 'none' &&
+      this.prevThrottle > 0.5 &&
+      state.throttle < 0.22 &&
+      this.prevTurboPsi > 4.0 &&
+      nowMs - this.lastBovMs > 380
     ) {
       this.lastBovMs = nowMs;
-      this.triggerBlowOffValve(ctx, now);
+      this.triggerBlowOffValve(ctx, now, p.bovStyle);
     }
 
     // Supercharger whine
-    if (this.currentProfile.hasSupercharger) {
+    if (p.hasSupercharger) {
       const scHz = 650 + (state.rpm / 7500) * 2900;
       this.scOsc?.frequency.setTargetAtTime(scHz, now, 0.03);
       this.scGain?.gain.setTargetAtTime(0.015 + state.throttle * 0.045, now, 0.04);
     } else {
       this.scGain?.gain.setTargetAtTime(0, now, 0.05);
+    }
+
+    // Hybrid electric motor inverter whine (McLaren P1)
+    if (p.hasHybridInverter) {
+      const speedNorm = Math.min(1, state.speedKmh / 340);
+      const evHz = 950 + rpmNorm * 2800 + speedNorm * 1450;
+      const evLevel =
+        state.throttle > 0.08
+          ? 0.016 + state.throttle * 0.042 + speedNorm * 0.014
+          : state.brake > 0.15 && state.speedKmh > 15
+            ? 0.022 * state.brake // regenerative braking whine
+            : 0.004;
+      this.evOsc?.frequency.setTargetAtTime(evHz, now, 0.03);
+      this.evOscHarm?.frequency.setTargetAtTime(evHz * 2.0, now, 0.03);
+      this.evGain?.gain.setTargetAtTime(evLevel, now, 0.04);
+    } else {
+      this.evGain?.gain.setTargetAtTime(0, now, 0.05);
+    }
+
+    // Snappy PDK / DCT upshift burp (Porsche 992, Ferrari 458, McLaren P1, Centenario)
+    if (p.hasPdkBurp && state.gear > this.prevGear && state.throttle > 0.45 && state.rpm > 3500) {
+      this.triggerPdkShiftBurp(ctx, now);
     }
 
     // Exhaust backfire crackle
@@ -379,31 +699,88 @@ export class AudioEngine {
 
     this.prevThrottle = state.throttle;
     this.prevTurboPsi = state.turboPsi;
+    this.prevGear = state.gear;
   }
 
-  private triggerBlowOffValve(ctx: AudioContext, now: number): void {
+  private triggerBlowOffValve(
+    ctx: AudioContext,
+    now: number,
+    style: 'flutter' | 'wastegate' | 'crisp'
+  ): void {
     if (!this.noiseBuffer || !this.sfxBusGain) return;
     const src = ctx.createBufferSource();
     src.buffer = this.noiseBuffer;
 
     const filter = ctx.createBiquadFilter();
     filter.type = 'bandpass';
-    filter.frequency.setValueAtTime(2800, now);
-    filter.frequency.exponentialRampToValueAtTime(1400, now + 0.24);
-    filter.Q.value = 5.0;
 
     const gain = ctx.createGain();
     gain.gain.setValueAtTime(0.001, now);
-    gain.gain.linearRampToValueAtTime(0.14, now + 0.02);
-    gain.gain.linearRampToValueAtTime(0.04, now + 0.09);
-    gain.gain.linearRampToValueAtTime(0.1, now + 0.14);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.26);
+
+    let duration = 0.28;
+    if (style === 'flutter') {
+      // Classic JDM SR20DET / RB26 'stututu' compressor surge flutter
+      filter.frequency.setValueAtTime(3200, now);
+      filter.frequency.exponentialRampToValueAtTime(1250, now + 0.34);
+      filter.Q.value = 6.2;
+
+      gain.gain.linearRampToValueAtTime(0.16, now + 0.018);
+      gain.gain.linearRampToValueAtTime(0.025, now + 0.06);
+      gain.gain.linearRampToValueAtTime(0.14, now + 0.095);
+      gain.gain.linearRampToValueAtTime(0.022, now + 0.14);
+      gain.gain.linearRampToValueAtTime(0.11, now + 0.175);
+      gain.gain.linearRampToValueAtTime(0.02, now + 0.22);
+      gain.gain.linearRampToValueAtTime(0.07, now + 0.255);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.34);
+      duration = 0.36;
+    } else if (style === 'wastegate') {
+      // Aggressive Porsche 930 K27 / P1 external wastegate bark
+      filter.frequency.setValueAtTime(2200, now);
+      filter.frequency.exponentialRampToValueAtTime(780, now + 0.28);
+      filter.Q.value = 3.2;
+
+      gain.gain.linearRampToValueAtTime(0.2, now + 0.015);
+      gain.gain.linearRampToValueAtTime(0.11, now + 0.09);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.29);
+      duration = 0.31;
+    } else {
+      // Crisp modern recirculating BOV chirp (992 / V8_TT)
+      filter.frequency.setValueAtTime(2900, now);
+      filter.frequency.exponentialRampToValueAtTime(1600, now + 0.16);
+      filter.Q.value = 4.8;
+
+      gain.gain.linearRampToValueAtTime(0.11, now + 0.015);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.17);
+      duration = 0.19;
+    }
 
     src.connect(filter);
     filter.connect(gain);
     gain.connect(this.sfxBusGain);
     src.start(now);
-    src.stop(now + 0.28);
+    src.stop(now + duration);
+  }
+
+  private triggerPdkShiftBurp(ctx: AudioContext, now: number): void {
+    if (!this.noiseBuffer || !this.sfxBusGain) return;
+    const src = ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(260, now);
+    filter.frequency.exponentialRampToValueAtTime(135, now + 0.07);
+    filter.Q.value = 2.2;
+
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.24, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.075);
+
+    src.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.sfxBusGain);
+    src.start(now);
+    src.stop(now + 0.08);
   }
 
   private triggerBackfirePop(ctx: AudioContext, now: number): void {
@@ -430,8 +807,10 @@ export class AudioEngine {
     if (!this.ctx || !this.initialized) return;
     const now = this.ctx.currentTime;
     this.engineOutGain?.gain.setTargetAtTime(0, now, 0.04);
+    this.itbGain?.gain.setTargetAtTime(0, now, 0.04);
     this.turboGain?.gain.setTargetAtTime(0, now, 0.04);
     this.scGain?.gain.setTargetAtTime(0, now, 0.04);
+    this.evGain?.gain.setTargetAtTime(0, now, 0.04);
     this.nosGain?.gain.setTargetAtTime(0, now, 0.04);
     this.screechGain?.gain.setTargetAtTime(0, now, 0.04);
   }

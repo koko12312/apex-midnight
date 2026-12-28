@@ -61,13 +61,23 @@ export class SaveManager {
       const raw = localStorage.getItem(STORAGE_KEY);
       if (!raw) return fallback;
       const parsed = JSON.parse(raw) as Partial<SaveData>;
+      const validRosterIds = new Set(CAR_ROSTER.map((c) => c.id));
+      const migratedOwned = (
+        Array.isArray(parsed.ownedCarIds) ? parsed.ownedCarIds : []
+      ).filter((id) => validRosterIds.has(id));
+      if (migratedOwned.length === 0) {
+        migratedOwned.push(CAR_ROSTER[0].id);
+      }
+      const migratedSelected =
+        parsed.selectedCarId && validRosterIds.has(parsed.selectedCarId) && migratedOwned.includes(parsed.selectedCarId)
+          ? parsed.selectedCarId
+          : migratedOwned[0];
+
       const merged: SaveData = {
         ...fallback,
         ...parsed,
-        ownedCarIds:
-          Array.isArray(parsed.ownedCarIds) && parsed.ownedCarIds.length > 0
-            ? parsed.ownedCarIds
-            : fallback.ownedCarIds,
+        ownedCarIds: migratedOwned,
+        selectedCarId: migratedSelected,
         upgrades: { ...fallback.upgrades, ...(parsed.upgrades ?? {}) },
         visuals: { ...fallback.visuals, ...(parsed.visuals ?? {}) },
         tuning: { ...fallback.tuning, ...(parsed.tuning ?? {}) },

@@ -15,8 +15,6 @@ const MAX_FRAME_DT = 0.05;
 const MAX_SUBSTEPS = 8;
 const GRAVITY = 9.81;
 const AIR_DENSITY = 1.225;
-const WHEEL_RADIUS = 0.34;
-const FRONTAL_AREA = 2.1;
 
 function clamp(v: number, min: number, max: number): number {
   return v < min ? min : v > max ? max : v;
@@ -69,6 +67,7 @@ export class VehiclePhysics {
   private longAccel = 0;
   private latAccel = 0;
   private driftScoreAccum = 0;
+  private prevRearSlipRatio = 0;
 
   private readonly _scrapePoint = { x: 0, y: 0, z: 0 };
   private state: VehicleState;
@@ -159,6 +158,7 @@ export class VehiclePhysics {
     this.longAccel = 0;
     this.latAccel = 0;
     this.driftScoreAccum = 0;
+    this.prevRearSlipRatio = 0;
 
     const s = this.state;
     s.x = x;
@@ -260,6 +260,14 @@ export class VehiclePhysics {
     const spec = this.effSpec;
     const assist = this.settings.assistPreset;
 
+    const wheelRadius = spec.wheelRadiusM;
+    const frontalArea = spec.frontalAreaM2;
+    const wheelbase = spec.body.wheelbase;
+    const trackWidth = spec.body.trackWidth;
+    // Distance from CG to front axle (a) and rear axle (b)
+    const a = wheelbase * (1 - spec.frontWeightBias);
+    const b = wheelbase * spec.frontWeightBias;
+
     const throttle = clamp(input.throttle, 0, 1);
     const brake = clamp(input.brake, 0, 1);
     const handbrake = clamp(input.handbrake, 0, 1);
@@ -316,8 +324,6 @@ export class VehiclePhysics {
     let targetSteer = steerInput * maxSteer;
 
     // Smooth counter-steer stabilization during high slip angles
-    // Note: localVx < 0 (sliding left) means car nose is to the right; counter-steer is LEFT (steer < 0).
-    // localVx > 0 (sliding right) means car nose is to the left; counter-steer is RIGHT (steer > 0).
     if (localVz > 4.0 && Math.abs(s.driftAngleDeg) > 10) {
       const counterAssistGain =
         assist === 'arcade' ? 0.62 : assist === 'sport' ? 0.42 : 0.14;
@@ -349,14 +355,14 @@ export class VehiclePhysics {
       }
     }
 
-    // Engine RPM from wheel speed
+    // Engine RPM from wheel speed using exact wheelRadiusM
     const numGears = spec.gearRatios.length;
     const activeGearRatio =
       s.gear === 0
         ? -3.4
         : spec.gearRatios[clamp(s.gear - 1, 0, numGears - 1)];
     const totalRatio = Math.abs(activeGearRatio) * spec.finalDrive;
-    const wheelOmega = localVz / WHEEL_RADIUS;
+    const wheelOmega = localVz / wheelRadius;
     const coupledRpm =
       Math.abs((wheelOmega * 60) / (2 * Math.PI)) * totalRatio;
 
@@ -382,19 +388,58 @@ export class VehiclePhysics {
       }
     }
 
-    // Turbo PSI boost lag & blow-off
+    const rpmNorm = clamp(
+      (s.rpm - spec.idleRpm) / Math.max(1, spec.redlineRpm - spec.idleRpm),
+      0,
+      1
+    );
+    const isNaturallyAspirated =
+      spec.turboMaxPsi === 0 && spec.hybridTorqueNm === 0;
+
+    // Authentic forced induction spooling using turboThresholdRpm & turboSpoolRate
+    let turboBoostMult = 1.0;
     if (spec.turboMaxPsi > 0) {
-      const rpmSpool = clamp(
-        (s.rpm - spec.idleRpm) / Math.max(1, spec.redlineRpm - spec.idleRpm),
-        0,
-        1
+      const rpmAboveIdle = Math.max(0, s.rpm - spec.idleRpm);
+      const thresholdSpan = Math.max(400, spec.turboThresholdRpm - spec.idleRpm);
+      const postThresholdSpan = Math.max(
+        600,
+        (spec.redlineRpm - spec.turboThresholdRpm) * 0.45
       );
-      const targetPsi = throttle * rpmSpool * spec.turboMaxPsi;
-      const psiRate = targetPsi > s.turboPsi ? 24 : 45;
+
+      let spoolFactor: number;
+      if (s.rpm < spec.turboThresholdRpm) {
+        // Sub-threshold exhaust energy: low boost before threshold RPM
+        const subNorm = clamp(rpmAboveIdle / thresholdSpan, 0, 1);
+        spoolFactor = subNorm * subNorm * 0.18;
+      } else {
+        // Rapidly builds boost past turboThresholdRpm
+        const onBoostNorm = clamp(
+          (s.rpm - spec.turboThresholdRpm) / postThresholdSpan,
+          0,
+          1
+        );
+        spoolFactor = 0.18 + 0.82 * Math.pow(onBoostNorm, 0.78);
+      }
+
+      const targetPsi = throttle * spoolFactor * spec.turboMaxPsi;
+      const spoolUpRate =
+        spec.turboSpoolRate * spec.turboMaxPsi * (0.45 + 0.55 * spoolFactor);
+      const blowOffRate = Math.max(35, spec.turboMaxPsi * 3.2);
+      const psiRate = targetPsi > s.turboPsi ? spoolUpRate : blowOffRate;
       s.turboPsi = moveTowards(s.turboPsi, targetPsi, psiRate * dt);
+
       if (this.prevThrottle > 0.65 && throttle < 0.15 && s.turboPsi > 7) {
         s.backfireTimer = Math.max(s.backfireTimer, 0.14);
       }
+
+      const boostFrac = s.turboPsi / Math.max(1, spec.turboMaxPsi);
+      // Old-school low-spoolRate turbos (e.g. 930 K27) have deeper off-boost lag & harder hit
+      const offBoostFloor = clamp(
+        0.64 + (spec.turboSpoolRate - 2.0) * 0.035,
+        0.64,
+        0.84
+      );
+      turboBoostMult = offBoostFloor + (1.04 - offBoostFloor) * boostFrac;
     } else {
       s.turboPsi = 0;
     }
@@ -411,45 +456,44 @@ export class VehiclePhysics {
       s.nitro = Math.min(100, s.nitro + nitroPassiveRegen * dt);
     }
 
-    // Engine drive force
+    // Engine drive force: ICE + instant hybrid e-motor torque fill + crisp lift-off engine braking
     const revLimiterCut = s.rpm >= spec.maxRpm * 0.99 ? 0.15 : 1.0;
     const shiftTorqueCut = s.shifting ? 0.18 : 1.0;
-    const turboBoostMult =
-      spec.turboMaxPsi > 0 ? 0.88 + 0.16 * (s.turboPsi / Math.max(1, spec.turboMaxPsi)) : 1.0;
     const nosMult = s.nitroActive ? 1.45 : 1.0;
 
-    const engineTorque =
-      interpolateTorque(spec.torqueCurve, s.rpm) *
-      throttle *
-      revLimiterCut *
-      shiftTorqueCut *
-      turboBoostMult *
-      nosMult;
+    const baseCurveTorque = interpolateTorque(spec.torqueCurve, s.rpm);
+    const iceTorque = baseCurveTorque * throttle * turboBoostMult;
+    const hybridTorque =
+      spec.hybridTorqueNm > 0
+        ? spec.hybridTorqueNm * throttle * (1 - 0.35 * rpmNorm)
+        : 0;
+
+    let engineTorque =
+      (iceTorque + hybridTorque) * revLimiterCut * shiftTorqueCut * nosMult;
+
+    // Engine braking on lift-off: crisp on NA engines, also drives weight transfer on rear-engine cars
+    if (throttle < 0.08 && s.gear >= 1 && !s.shifting && localVz > 2.0) {
+      const liftFactor = 1 - throttle / 0.08;
+      const engineBrakeRatio = isNaturallyAspirated ? 0.24 : 0.18;
+      const rpmBrakeScale = 0.35 + 0.65 * rpmNorm;
+      engineTorque -=
+        baseCurveTorque * engineBrakeRatio * rpmBrakeScale * liftFactor;
+    }
 
     let totalDriveForce =
-      (engineTorque * activeGearRatio * spec.finalDrive * 0.9) / WHEEL_RADIUS;
+      (engineTorque * activeGearRatio * spec.finalDrive * 0.9) / wheelRadius;
 
     if (s.gear === 0) {
       // Reverse torque is positive throttle driving backward (-localVz)
-      totalDriveForce =
-        -(
-          interpolateTorque(spec.torqueCurve, s.rpm) *
-          throttle *
-          3.4 *
-          spec.finalDrive *
-          0.85
-        ) / WHEEL_RADIUS;
+      const reverseTorque =
+        (baseCurveTorque * throttle + hybridTorque) * 3.4 * spec.finalDrive * 0.85;
+      totalDriveForce = -reverseTorque / wheelRadius;
     }
 
-    // 4-wheel vertical load with weight transfer + aero downforce
-    const wheelbase = spec.body.wheelbase;
-    const trackWidth = spec.body.trackWidth;
-    const lf = wheelbase * (1 - spec.frontWeightBias);
-    const lr = wheelbase * spec.frontWeightBias;
-
+    // 4-wheel vertical load with weight transfer + aero downforce using frontalAreaM2
     const staticWeight = spec.massKg * GRAVITY;
     const downforce =
-      0.5 * AIR_DENSITY * spec.downforceCoeff * FRONTAL_AREA * speedMs * speedMs;
+      0.5 * AIR_DENSITY * spec.downforceCoeff * frontalArea * speedMs * speedMs;
 
     const dFzLong = (this.longAccel * spec.massKg * spec.cgHeight) / wheelbase;
     const dFzLat = (this.latAccel * spec.massKg * spec.cgHeight) / trackWidth;
@@ -468,14 +512,29 @@ export class VehiclePhysics {
     const loadRL = Math.max(200, rearAxleLoad * 0.5 - dFzLat * 0.5);
     const loadRR = Math.max(200, rearAxleLoad * 0.5 + dFzLat * 0.5);
 
-    // Drivetrain torque split
+    const muBase = spec.tireGrip * surfaceGrip;
+
+    // Dynamic ATTESA-style AWD torque split
     let frontDriveSplit = 0;
-    if (spec.drivetrain === 'FWD') frontDriveSplit = 1;
-    else if (spec.drivetrain === 'AWD') frontDriveSplit = spec.awdFrontSplit;
+    if (spec.drivetrain === 'FWD') {
+      frontDriveSplit = 1;
+    } else if (spec.drivetrain === 'AWD') {
+      const baseRearDemand =
+        Math.abs(totalDriveForce) * (1 - spec.awdFrontSplit);
+      const rearGripCap = Math.max(500, rearAxleLoad * muBase);
+      const demandSlip = clamp((baseRearDemand / rearGripCap - 0.55) / 0.65, 0, 1);
+      const effectiveRearSlip = clamp(
+        Math.max(this.prevRearSlipRatio, demandSlip),
+        0,
+        1
+      );
+      const dynamicFrontShift = clamp(effectiveRearSlip * 0.15, 0, 0.15);
+      frontDriveSplit = clamp(spec.awdFrontSplit + dynamicFrontShift, 0, 0.5);
+    }
     const rearDriveSplit = 1 - frontDriveSplit;
 
-    let frontDriveForce = totalDriveForce * frontDriveSplit;
-    let rearDriveForce = totalDriveForce * rearDriveSplit;
+    const frontDriveForce = totalDriveForce * frontDriveSplit;
+    const rearDriveForce = totalDriveForce * rearDriveSplit;
 
     // Braking force
     const brakeDir = localVz >= 0 ? -1 : 1;
@@ -490,11 +549,15 @@ export class VehiclePhysics {
       handbrake * spec.brakeForce * 0.65 * brakeDir;
 
     // Combine longitudinal forces per axle
-    let fxFront = frontDriveForce + (Math.abs(localVz) > 0.2 ? frontBrakeForce : 0);
-    let fxRear = rearDriveForce + (Math.abs(localVz) > 0.2 ? rearBrakeForce : 0);
+    let fxFront =
+      frontDriveForce + (Math.abs(localVz) > 0.2 ? frontBrakeForce : 0);
+    let fxRear =
+      rearDriveForce + (Math.abs(localVz) > 0.2 ? rearBrakeForce : 0);
+
+    const fxFrontRaw = fxFront;
+    const fxRearRaw = fxRear;
 
     // TCS (Traction Control System)
-    const muBase = spec.tireGrip * surfaceGrip;
     if (this.settings.tcs && throttle > 0.2 && handbrake < 0.1) {
       const maxFrontTraction = frontAxleLoad * muBase * 0.98;
       const maxRearTraction = rearAxleLoad * muBase * 0.98;
@@ -507,9 +570,9 @@ export class VehiclePhysics {
     }
 
     // Lateral slip angles at front and rear axles
-    // Positive right-hand yawRate turns nose left => front axle moves -lf*yawRate along +right
-    const vFrontRight = localVx - lf * s.yawRate;
-    const vRearRight = localVx + lr * s.yawRate;
+    // Positive right-hand yawRate turns nose left => front axle moves -a*yawRate along +right
+    const vFrontRight = localVx - a * s.yawRate;
+    const vRearRight = localVx + b * s.yawRate;
 
     const delta = s.steerAngle;
     const cosD = Math.cos(delta);
@@ -521,7 +584,10 @@ export class VehiclePhysics {
     const minSpeedForSlip = 1.8;
     const alphaFront =
       speedMs > minSpeedForSlip
-        ? Math.atan2(vFrontWheelLat, Math.max(minSpeedForSlip, Math.abs(vFrontWheelFwd)))
+        ? Math.atan2(
+            vFrontWheelLat,
+            Math.max(minSpeedForSlip, Math.abs(vFrontWheelFwd))
+          )
         : 0;
     const alphaRear =
       speedMs > minSpeedForSlip
@@ -530,8 +596,7 @@ export class VehiclePhysics {
 
     // Rear lateral grip modulation (handbrake + drift blend)
     const driftBlend = clamp((Math.abs(s.driftAngleDeg) - 10) / 25, 0, 1);
-    const rearDriftGripMult =
-      1 - driftBlend * (1 - spec.driftGripRatio);
+    const rearDriftGripMult = 1 - driftBlend * (1 - spec.driftGripRatio);
     const handbrakeRearMult = 1 - handbrake * 0.68; // ~0.32 when handbrake = 1
     const muFront = muBase;
     const muRear = muBase * rearDriftGripMult * handbrakeRearMult;
@@ -557,31 +622,76 @@ export class VehiclePhysics {
       fyRear *= scale;
     }
 
+    // Track rear & front longitudinal slip ratio for ATTESA AWD and wheel telemetry
+    const frontSlipRatio = clamp(
+      Math.abs(fxFrontRaw) / Math.max(500, maxFricFront) - 0.65,
+      0,
+      1
+    );
+    const rearSlipRatio = clamp(
+      Math.max(
+        Math.abs(fxRearRaw) / Math.max(500, maxFricRear) - 0.55,
+        handbrake * (speedMs > 2 ? 0.85 : 0)
+      ),
+      0,
+      1
+    );
+    this.prevRearSlipRatio = moveTowards(
+      this.prevRearSlipRatio,
+      rearSlipRatio,
+      8.0 * dt
+    );
+
     // Rotate front wheel forces into car local frame
     const localFxFront = fxFront * cosD - fyFrontWheel * sinD;
     const localFyFront = fxFront * sinD + fyFrontWheel * cosD;
 
-    // Aerodynamic drag & rolling resistance
+    // Aerodynamic drag & rolling resistance using exact frontalAreaM2
     const dragForce =
-      0.5 * AIR_DENSITY * spec.dragCoeff * FRONTAL_AREA * speedMs * speedMs;
+      0.5 * AIR_DENSITY * spec.dragCoeff * frontalArea * speedMs * speedMs;
     const rollingResist =
       (s.offRoad ? 0.065 : 0.014) * staticWeight +
       (brake > 0.1 && Math.abs(localVz) < 0.8 ? 8000 : 0);
 
-    const dragFwd = speedMs > 0.1 ? -(localVz / speedMs) * (dragForce + rollingResist) : 0;
+    const dragFwd =
+      speedMs > 0.1 ? -(localVz / speedMs) * (dragForce + rollingResist) : 0;
     const dragRight = speedMs > 0.1 ? -(localVx / speedMs) * dragForce : 0;
 
     const totalLocalFwd = localFxFront + fxRear + dragFwd;
     const totalLocalRight = localFyFront + fyRear + dragRight;
 
-    // Yaw moment + Forza Simcade drift stability damping
-    const Iz =
-      spec.massKg * (wheelbase * wheelbase * 0.28 + trackWidth * trackWidth * 0.12);
-    let yawTorque = -lf * localFyFront + lr * fyRear;
+    // Authentic yaw moment of inertia: Iz = mass * (a * b) * yawInertiaFactor
+    const Iz = spec.massKg * (a * b) * spec.yawInertiaFactor;
+    let yawTorque = -a * localFyFront + b * fyRear;
 
-    // Gentle speed-proportional yaw damping + spinout prevention in arcade/sport
+    // Lift-off pendulum moment for rear-engine cars (e.g. 1986 Porsche 930)
+    if (
+      spec.frontWeightBias <= 0.42 &&
+      spec.yawInertiaFactor > 1.05 &&
+      throttle < 0.12 &&
+      speedMs > 12 &&
+      Math.abs(this.latAccel) > 4.5
+    ) {
+      const liftIntensity = 1 - throttle / 0.12;
+      const rearBiasExcess = (0.45 - spec.frontWeightBias) * 10; // ~0.5 for 930
+      const assistScale =
+        assist === 'arcade' ? 0.45 : assist === 'sport' ? 0.8 : 1.15;
+      // Positive latAccel (turning left, nose rotating +yaw) => lift-off adds oversteer rotation
+      const pendulumTorque =
+        -Math.sign(this.latAccel) *
+        Math.min(18, Math.abs(this.latAccel)) *
+        liftIntensity *
+        rearBiasExcess *
+        145 *
+        assistScale;
+      yawTorque += pendulumTorque;
+    }
+
+    // Speed-proportional yaw damping scaled to car inertia + spinout prevention in arcade/sport
+    const inertiaScale = Iz / 2000;
     const yawDamp =
-      assist === 'arcade' ? 2800 : assist === 'sport' ? 1900 : 950;
+      (assist === 'arcade' ? 2500 : assist === 'sport' ? 1650 : 780) *
+      clamp(inertiaScale, 0.55, 1.45);
     yawTorque -= s.yawRate * yawDamp;
 
     if (assist !== 'sim' && Math.abs(s.driftAngleDeg) > 46 && speedMs > 8) {
@@ -589,7 +699,8 @@ export class VehiclePhysics {
       const saveTorque =
         Math.sign(s.driftAngleDeg) *
         excessDeg *
-        (assist === 'arcade' ? 320 : 180);
+        (assist === 'arcade' ? 320 : 180) *
+        clamp(inertiaScale, 0.6, 1.35);
       yawTorque += saveTorque;
     }
 
@@ -619,7 +730,11 @@ export class VehiclePhysics {
     const newLocalVx = s.vx * rightX + s.vz * rightZ;
     const newLocalVz = s.vx * fwdX + s.vz * fwdZ;
     this.longAccel = clamp((newLocalVz - prevLocalVz) / dt, -25, 25);
-    this.latAccel = clamp((newLocalVx - prevLocalVx) / dt + s.yawRate * newLocalVz, -28, 28);
+    this.latAccel = clamp(
+      (newLocalVx - prevLocalVx) / dt + s.yawRate * newLocalVz,
+      -28,
+      28
+    );
 
     // Track surface height & guardrail wall collision
     const postSample = sampleTrack(s.x, s.z);
@@ -644,10 +759,16 @@ export class VehiclePhysics {
         s.vz -= postSample.right.z * side * impulse;
         s.yawRate *= 0.65;
 
-        s.wallScrapeIntensity = clamp(vDotNormal / 10 + s.speedKmh / 240, 0.15, 1);
-        this._scrapePoint.x = s.x + postSample.right.x * side * (trackWidth * 0.52);
+        s.wallScrapeIntensity = clamp(
+          vDotNormal / 10 + s.speedKmh / 240,
+          0.15,
+          1
+        );
+        this._scrapePoint.x =
+          s.x + postSample.right.x * side * (trackWidth * 0.52);
         this._scrapePoint.y = s.y + 0.45;
-        this._scrapePoint.z = s.z + postSample.right.z * side * (trackWidth * 0.52);
+        this._scrapePoint.z =
+          s.z + postSample.right.z * side * (trackWidth * 0.52);
         s.wallScrapePoint = this._scrapePoint;
 
         // Hard wall hit resets unbanked drift score
@@ -659,9 +780,11 @@ export class VehiclePhysics {
         }
       } else {
         s.wallScrapeIntensity = clamp(s.speedKmh / 260, 0.1, 0.5);
-        this._scrapePoint.x = s.x + postSample.right.x * side * (trackWidth * 0.52);
+        this._scrapePoint.x =
+          s.x + postSample.right.x * side * (trackWidth * 0.52);
         this._scrapePoint.y = s.y + 0.45;
-        this._scrapePoint.z = s.z + postSample.right.z * side * (trackWidth * 0.52);
+        this._scrapePoint.z =
+          s.z + postSample.right.z * side * (trackWidth * 0.52);
         s.wallScrapePoint = this._scrapePoint;
       }
     } else {
@@ -686,7 +809,10 @@ export class VehiclePhysics {
         5
       );
       s.currentDriftScore = Math.round(this.driftScoreAccum * s.driftMultiplier);
-      s.nitro = Math.min(100, s.nitro + dt * (5.5 + this.upgrades.nitrous * 1.4));
+      s.nitro = Math.min(
+        100,
+        s.nitro + dt * (5.5 + this.upgrades.nitrous * 1.4)
+      );
     } else {
       s.isDrifting = false;
       if (s.driftChainTime > 0) {
@@ -703,52 +829,97 @@ export class VehiclePhysics {
 
     // Visual spring-damper pitch, roll, heave
     const suspStiffNorm = spec.suspensionStiffness / 45000;
-    const targetPitch = clamp(-this.longAccel * 0.0042 / suspStiffNorm, -0.09, 0.09);
-    const targetRoll = clamp(this.latAccel * 0.0048 / suspStiffNorm, -0.11, 0.11);
+    const targetPitch = clamp(
+      (-this.longAccel * 0.0042) / suspStiffNorm,
+      -0.09,
+      0.09
+    );
+    const targetRoll = clamp(
+      (this.latAccel * 0.0048) / suspStiffNorm,
+      -0.11,
+      0.11
+    );
     const targetHeave = clamp(-downforce / 95000, -0.06, 0.03);
 
     const kSpring = 85 * suspStiffNorm;
     const cDamp = 14;
 
-    this.pitchVel += ((targetPitch - s.pitch) * kSpring - this.pitchVel * cDamp) * dt;
-    this.rollVel += ((targetRoll - s.roll) * kSpring - this.rollVel * cDamp) * dt;
-    this.heaveVel += ((targetHeave - s.heave) * kSpring - this.heaveVel * cDamp) * dt;
+    this.pitchVel +=
+      ((targetPitch - s.pitch) * kSpring - this.pitchVel * cDamp) * dt;
+    this.rollVel +=
+      ((targetRoll - s.roll) * kSpring - this.rollVel * cDamp) * dt;
+    this.heaveVel +=
+      ((targetHeave - s.heave) * kSpring - this.heaveVel * cDamp) * dt;
 
     s.pitch += this.pitchVel * dt;
     s.roll += this.rollVel * dt;
     s.heave += this.heaveVel * dt;
 
-    // Update 4 WheelRuntime entries
-    const wheelSpinDelta = (newLocalVz / WHEEL_RADIUS) * dt;
-    const frontSkid = clamp((Math.abs(alphaFront) - 0.14) * 3.0, 0, 1);
+    // Update 4 WheelRuntime entries (zero allocations)
+    const wheelSpinDelta = (newLocalVz / wheelRadius) * dt;
+    const frontSkid = clamp(
+      Math.max((Math.abs(alphaFront) - 0.14) * 3.0, frontSlipRatio * 0.85),
+      0,
+      1
+    );
     const rearSkid = clamp(
-      Math.max((Math.abs(alphaRear) - 0.12) * 3.2, handbrake * (speedMs > 3 ? 0.9 : 0)),
+      Math.max(
+        (Math.abs(alphaRear) - 0.12) * 3.2,
+        rearSlipRatio * 0.9,
+        handbrake * (speedMs > 3 ? 0.9 : 0)
+      ),
       0,
       1
     );
 
-    const loads = [loadFL, loadFR, loadRL, loadRR];
-    const slipAngles = [alphaFront, alphaFront, alphaRear, alphaRear];
-    const skids = [frontSkid, frontSkid, rearSkid, rearSkid];
-    const steers = [s.steerAngle, s.steerAngle, 0, 0];
+    const invCompDenom = 1 / (staticWeight * 0.65);
 
-    for (let i = 0; i < 4; i++) {
-      const w = s.wheels[i];
-      w.load = loads[i];
-      w.compression = clamp(loads[i] / (staticWeight * 0.65), 0.1, 1.0);
-      w.spinAngle = (w.spinAngle + wheelSpinDelta) % (Math.PI * 2);
-      w.steerAngle = steers[i];
-      w.slipAngle = slipAngles[i];
-      w.slipRatio = throttle > 0.5 && i >= 2 ? 0.15 : 0;
-      w.onGround = true;
-      w.skidIntensity = skids[i];
-    }
+    const wFL = s.wheels[0];
+    wFL.load = loadFL;
+    wFL.compression = clamp(loadFL * invCompDenom, 0.1, 1.0);
+    wFL.spinAngle = (wFL.spinAngle + wheelSpinDelta) % (Math.PI * 2);
+    wFL.steerAngle = s.steerAngle;
+    wFL.slipAngle = alphaFront;
+    wFL.slipRatio = frontSlipRatio;
+    wFL.onGround = true;
+    wFL.skidIntensity = frontSkid;
+
+    const wFR = s.wheels[1];
+    wFR.load = loadFR;
+    wFR.compression = clamp(loadFR * invCompDenom, 0.1, 1.0);
+    wFR.spinAngle = (wFR.spinAngle + wheelSpinDelta) % (Math.PI * 2);
+    wFR.steerAngle = s.steerAngle;
+    wFR.slipAngle = alphaFront;
+    wFR.slipRatio = frontSlipRatio;
+    wFR.onGround = true;
+    wFR.skidIntensity = frontSkid;
+
+    const wRL = s.wheels[2];
+    wRL.load = loadRL;
+    wRL.compression = clamp(loadRL * invCompDenom, 0.1, 1.0);
+    wRL.spinAngle = (wRL.spinAngle + wheelSpinDelta) % (Math.PI * 2);
+    wRL.steerAngle = 0;
+    wRL.slipAngle = alphaRear;
+    wRL.slipRatio = rearSlipRatio;
+    wRL.onGround = true;
+    wRL.skidIntensity = rearSkid;
+
+    const wRR = s.wheels[3];
+    wRR.load = loadRR;
+    wRR.compression = clamp(loadRR * invCompDenom, 0.1, 1.0);
+    wRR.spinAngle = (wRR.spinAngle + wheelSpinDelta) % (Math.PI * 2);
+    wRR.steerAngle = 0;
+    wRR.slipAngle = alphaRear;
+    wRR.slipRatio = rearSlipRatio;
+    wRR.onGround = true;
+    wRR.skidIntensity = rearSkid;
 
     this.updateWheelPositions();
   }
 
   private updateWheelPositions(): void {
     const s = this.state;
+    const wheelRadius = this.effSpec.wheelRadiusM;
     const halfTrack = this.effSpec.body.trackWidth * 0.5;
     const lf = this.effSpec.body.wheelbase * (1 - this.effSpec.frontWeightBias);
     const lr = this.effSpec.body.wheelbase * this.effSpec.frontWeightBias;
@@ -759,16 +930,30 @@ export class VehiclePhysics {
     const fwdZ = -cosY;
     const rightX = cosY;
     const rightZ = -sinY;
+    const wy = s.y + wheelRadius;
 
-    // FL, FR, RL, RR
-    const longOffsets = [lf, lf, -lr, -lr];
-    const latOffsets = [-halfTrack, halfTrack, -halfTrack, halfTrack];
+    // FL
+    const wp0 = s.wheels[0].worldPos;
+    wp0.x = s.x + fwdX * lf - rightX * halfTrack;
+    wp0.y = wy;
+    wp0.z = s.z + fwdZ * lf - rightZ * halfTrack;
 
-    for (let i = 0; i < 4; i++) {
-      const wp = s.wheels[i].worldPos;
-      wp.x = s.x + fwdX * longOffsets[i] + rightX * latOffsets[i];
-      wp.y = s.y + WHEEL_RADIUS;
-      wp.z = s.z + fwdZ * longOffsets[i] + rightZ * latOffsets[i];
-    }
+    // FR
+    const wp1 = s.wheels[1].worldPos;
+    wp1.x = s.x + fwdX * lf + rightX * halfTrack;
+    wp1.y = wy;
+    wp1.z = s.z + fwdZ * lf + rightZ * halfTrack;
+
+    // RL
+    const wp2 = s.wheels[2].worldPos;
+    wp2.x = s.x - fwdX * lr - rightX * halfTrack;
+    wp2.y = wy;
+    wp2.z = s.z - fwdZ * lr - rightZ * halfTrack;
+
+    // RR
+    const wp3 = s.wheels[3].worldPos;
+    wp3.x = s.x - fwdX * lr + rightX * halfTrack;
+    wp3.y = wy;
+    wp3.z = s.z - fwdZ * lr + rightZ * halfTrack;
   }
 }
