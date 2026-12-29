@@ -11,12 +11,16 @@ import {
 import { CarRig } from './CarMeshBuilder';
 
 const DRACO_DECODER_PATH = 'https://www.gstatic.com/draco/versioned/decoders/1.5.7/';
-const WHEEL_NAME_REGEX = /wheel|tire|tyre|rim|fl|fr|rl|rr/i;
-const WHEEL_EXCLUDE_REGEX = /steering|wheelhouse|arch|well|fender|caliper|brake|hubcap_logo/i;
+const WHEEL_NAME_REGEX =
+  /(?:wheel|tire|tyre)(?:[_\-\s]?(?:fl|fr|rl|rr|bl|br|l|r))?|(?:^|[_\-\s])rims?(?:$|[_\-\s0-9])/i;
+const WHEEL_EXCLUDE_REGEX =
+  /steering|steer|wheelhouse|arch|well|fender|caliper|brake|hubcap_logo|trim|mirror|grille|glass|door|bumper|body|seat|interior|floor|frame|light|lamp/i;
 const PAINT_NAME_REGEX = /paint|body|carpaint|chassis|exterior|coat|shell|red|blue|color/i;
 const PAINT_EXCLUDE_REGEX =
   /glass|window|windshield|windscreen|tire|tyre|rubber|interior|seat|dash|chrome|mirror|light|lamp|lens|brake|caliper|grille|grill|exhaust|plate|logo|badge|emblem|carbon|rim|wheel|trim|plastic|underbody|floor|soft_top|watanabe|rotor|lug|hub/i;
 const GLASS_NAME_REGEX = /glass|window|windshield|windscreen|tint/i;
+const TAILLIGHT_REGEX = /tail|brake|rear.*light|lights_brakes|lights_position_back/i;
+const ROTOR_CALIPER_REGEX = /rotor|disc|caliper/i;
 const POPUP_NAME_REGEX =
   /headlight\(simple\)|headlight_l|headlight_r|popup|pop_up|headlight_lid/i;
 const STRAY_MESH_REGEX =
@@ -100,6 +104,72 @@ function createUnderglowTexture(): THREE.CanvasTexture {
     grad.addColorStop(0.8, 'rgba(255,255,255,0.14)');
     grad.addColorStop(1, 'rgba(255,255,255,0)');
     ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, w, h);
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function createContactShadowTexture(): THREE.CanvasTexture {
+  const w = 256;
+  const h = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    ctx.clearRect(0, 0, w, h);
+    const grad = ctx.createRadialGradient(w * 0.5, h * 0.5, w * 0.08, w * 0.5, h * 0.5, w * 0.5);
+    grad.addColorStop(0, 'rgba(0,0,0,0.92)');
+    grad.addColorStop(0.42, 'rgba(0,0,0,0.78)');
+    grad.addColorStop(0.72, 'rgba(0,0,0,0.34)');
+    grad.addColorStop(0.9, 'rgba(0,0,0,0.08)');
+    grad.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, w, h);
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function createTaillightPoolTexture(): THREE.CanvasTexture {
+  const w = 256;
+  const h = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    ctx.clearRect(0, 0, w, h);
+    // Soft twin-lobe + center wet-road red reflection pool behind rear bumper
+    const mainGrad = ctx.createRadialGradient(
+      w * 0.5,
+      h * 0.34,
+      w * 0.04,
+      w * 0.5,
+      h * 0.48,
+      w * 0.5
+    );
+    mainGrad.addColorStop(0, 'rgba(255,30,45,0.95)');
+    mainGrad.addColorStop(0.35, 'rgba(235,16,32,0.58)');
+    mainGrad.addColorStop(0.72, 'rgba(180,8,20,0.18)');
+    mainGrad.addColorStop(1, 'rgba(120,0,10,0)');
+    ctx.fillStyle = mainGrad;
+    ctx.fillRect(0, 0, w, h);
+
+    // Subtle twin hotspot lobes aligned with left/right rear lamps
+    const leftGrad = ctx.createRadialGradient(w * 0.3, h * 0.25, 2, w * 0.3, h * 0.32, w * 0.24);
+    leftGrad.addColorStop(0, 'rgba(255,80,80,0.55)');
+    leftGrad.addColorStop(1, 'rgba(255,20,30,0)');
+    ctx.fillStyle = leftGrad;
+    ctx.fillRect(0, 0, w, h);
+
+    const rightGrad = ctx.createRadialGradient(w * 0.7, h * 0.25, 2, w * 0.7, h * 0.32, w * 0.24);
+    rightGrad.addColorStop(0, 'rgba(255,80,80,0.55)');
+    rightGrad.addColorStop(1, 'rgba(255,20,30,0)');
+    ctx.fillStyle = rightGrad;
     ctx.fillRect(0, 0, w, h);
   }
   const tex = new THREE.CanvasTexture(canvas);
@@ -295,7 +365,13 @@ function computeMeshApproxArea(mesh: THREE.Mesh): number {
 }
 
 const _tmpColor = new THREE.Color();
+const _tmpCoreColor = new THREE.Color();
 const _flameHot = new THREE.Color('#ffffff');
+const _backfireOuterA = new THREE.Color('#ff4d06');
+const _backfireOuterB = new THREE.Color('#ffaa1c');
+const _backfireCore = new THREE.Color('#fff5d6');
+const _nosPlasmaOuterA = new THREE.Color('#6a28ff');
+const _nosPlasmaOuterB = new THREE.Color('#1eb8ff');
 const _tmpSize = new THREE.Vector3();
 const _tmpScale = new THREE.Vector3();
 
@@ -374,9 +450,11 @@ export async function loadCustomGLBCar(
   const finalSize = new THREE.Vector3();
   finalBox.getSize(finalSize);
 
-  // 2. Smart Paint, Glass & Pop-Up Headlight Detection
+  // 2. Smart Paint, Glass, Native Taillight & Pop-Up Headlight Detection
   const paintMaterials: THREE.MeshPhysicalMaterial[] = [];
   const glassMaterials: THREE.MeshPhysicalMaterial[] = [];
+  const nativeTaillightMaterials: (THREE.MeshStandardMaterial | THREE.MeshPhysicalMaterial)[] = [];
+  const nativeTaillightSet = new Set<THREE.Material>();
   const popupNodes: { node: THREE.Object3D; closedRotX: number }[] = [];
 
   const paintReplacementMap = new Map<THREE.Material, THREE.MeshPhysicalMaterial>();
@@ -401,6 +479,26 @@ export async function loadCustomGLBCar(
       if (!mat) continue;
 
       const name = `${mat.name || ''} ${obj.name || ''}`;
+
+      // Native emissive taillight material binding
+      if (
+        TAILLIGHT_REGEX.test(name) &&
+        !ROTOR_CALIPER_REGEX.test(name) &&
+        (mat instanceof THREE.MeshStandardMaterial || mat instanceof THREE.MeshPhysicalMaterial)
+      ) {
+        if (!nativeTaillightSet.has(mat)) {
+          nativeTaillightSet.add(mat);
+          const emissiveSum = mat.emissive.r + mat.emissive.g + mat.emissive.b;
+          if (emissiveSum < 0.08) {
+            mat.emissive.set('#ff1224');
+          }
+          mat.emissiveIntensity = 1.1;
+          mat.needsUpdate = true;
+          nativeTaillightMaterials.push(mat);
+        }
+        continue;
+      }
+
       const isGlass =
         GLASS_NAME_REGEX.test(name) ||
         (mat.transparent && mat.opacity < 0.85 && !PAINT_NAME_REGEX.test(mat.name || ''));
@@ -576,28 +674,49 @@ export async function loadCustomGLBCar(
 
       // CRITICAL: update world matrices before attach() so wheel mesh local origin centers at (0,0,0) inside spinGroup!
       root.updateMatrixWorld(true);
+      let hasNativeRotorOrCaliper = false;
       for (const n of nodes) {
+        n.traverse((child) => {
+          if (hasNativeRotorOrCaliper) return;
+          if (ROTOR_CALIPER_REGEX.test(child.name || '')) {
+            hasNativeRotorOrCaliper = true;
+            return;
+          }
+          if (child instanceof THREE.Mesh) {
+            const childMats = Array.isArray(child.material)
+              ? child.material
+              : [child.material];
+            for (let cm = 0; cm < childMats.length; cm++) {
+              if (ROTOR_CALIPER_REGEX.test(childMats[cm]?.name || '')) {
+                hasNativeRotorOrCaliper = true;
+                return;
+              }
+            }
+          }
+        });
         spinGroup.attach(n);
       }
 
-      // Brake disc inside pivot
-      const discMat = new THREE.MeshStandardMaterial({
-        color: '#8e96a3',
-        metalness: 0.85,
-        roughness: 0.28,
-        emissive: new THREE.Color('#ff4500'),
-        emissiveIntensity: 0
-      });
-      ownedMaterials.add(discMat);
+      // Only add procedural brake disc when wheel nodes lack native rotor/caliper geometry
+      if (!hasNativeRotorOrCaliper) {
+        const discMat = new THREE.MeshStandardMaterial({
+          color: '#8e96a3',
+          metalness: 0.85,
+          roughness: 0.28,
+          emissive: new THREE.Color('#ff4500'),
+          emissiveIntensity: 0
+        });
+        ownedMaterials.add(discMat);
 
-      const discGeo = new THREE.CylinderGeometry(radius * 0.5, radius * 0.5, 0.024, 16);
-      discGeo.rotateZ(Math.PI / 2);
-      ownedGeometries.add(discGeo);
+        const discGeo = new THREE.CylinderGeometry(radius * 0.5, radius * 0.5, 0.024, 16);
+        discGeo.rotateZ(Math.PI / 2);
+        ownedGeometries.add(discGeo);
 
-      const disc = new THREE.Mesh(discGeo, discMat);
-      disc.position.x = pivotPos.x < 0 ? 0.03 : -0.03;
-      pivot.add(disc);
-      brakeDiscs.push(disc);
+        const disc = new THREE.Mesh(discGeo, discMat);
+        disc.position.x = pivotPos.x < 0 ? 0.03 : -0.03;
+        pivot.add(disc);
+        brakeDiscs.push(disc);
+      }
     }
   } else {
     // Fallback: attach 4 procedural wheels at rigOverride.wheelPos or spec.body axle coords
@@ -659,7 +778,7 @@ export async function loadCustomGLBCar(
     }
   }
 
-  // 4. Headlights & Brake-Reactive Taillight Glow Accents
+  // 4. Headlights & Brake-Reactive Taillight Glow Accents (fallback only if no native taillights)
   const headlights: THREE.Mesh[] = [];
   const taillights: THREE.Mesh[] = [];
 
@@ -668,29 +787,76 @@ export async function loadCustomGLBCar(
   const tailY = Math.max(0.42, finalSize.y * 0.56);
   const tailX = finalSize.x * 0.27;
 
-  const taillightMat = new THREE.MeshStandardMaterial({
-    color: '#3a0408',
-    emissive: new THREE.Color('#ff1022'),
-    emissiveIntensity: 0.75,
-    roughness: 0.15,
-    metalness: 0.2,
+  let fallbackTaillightMat: THREE.MeshStandardMaterial | null = null;
+  if (nativeTaillightMaterials.length === 0) {
+    fallbackTaillightMat = new THREE.MeshStandardMaterial({
+      color: '#3a0408',
+      emissive: new THREE.Color('#ff1022'),
+      emissiveIntensity: 0.75,
+      roughness: 0.15,
+      metalness: 0.2,
+      transparent: true,
+      opacity: 0.88
+    });
+    ownedMaterials.add(fallbackTaillightMat);
+
+    const tailGlowGeo = new THREE.BoxGeometry(finalSize.x * 0.15, 0.042, 0.022);
+    ownedGeometries.add(tailGlowGeo);
+
+    const tailLeft = new THREE.Mesh(tailGlowGeo, fallbackTaillightMat);
+    tailLeft.position.set(-tailX, tailY, rearLampZ);
+    bodyGroup.add(tailLeft);
+    taillights.push(tailLeft);
+
+    const tailRight = new THREE.Mesh(tailGlowGeo, fallbackTaillightMat);
+    tailRight.position.set(tailX, tailY, rearLampZ);
+    bodyGroup.add(tailRight);
+    taillights.push(tailRight);
+  }
+
+  // 4b. Grounded Contact AO Shadow Plane underneath car
+  const contactShadowTex = createContactShadowTexture();
+  ownedTextures.add(contactShadowTex);
+
+  const contactShadowMat = new THREE.MeshBasicMaterial({
+    map: contactShadowTex,
     transparent: true,
-    opacity: 0.88
+    opacity: 0.92,
+    depthWrite: false
   });
-  ownedMaterials.add(taillightMat);
+  ownedMaterials.add(contactShadowMat);
 
-  const tailGlowGeo = new THREE.BoxGeometry(finalSize.x * 0.15, 0.042, 0.022);
-  ownedGeometries.add(tailGlowGeo);
+  const contactShadowGeo = new THREE.PlaneGeometry(finalSize.x * 1.18, finalSize.z * 1.12);
+  ownedGeometries.add(contactShadowGeo);
 
-  const tailLeft = new THREE.Mesh(tailGlowGeo, taillightMat);
-  tailLeft.position.set(-tailX, tailY, rearLampZ);
-  bodyGroup.add(tailLeft);
-  taillights.push(tailLeft);
+  const contactShadowMesh = new THREE.Mesh(contactShadowGeo, contactShadowMat);
+  contactShadowMesh.rotation.x = -Math.PI / 2;
+  contactShadowMesh.position.set(0, 0.016, 0);
+  contactShadowMesh.renderOrder = 2;
+  root.add(contactShadowMesh);
 
-  const tailRight = new THREE.Mesh(tailGlowGeo, taillightMat);
-  tailRight.position.set(tailX, tailY, rearLampZ);
-  bodyGroup.add(tailRight);
-  taillights.push(tailRight);
+  // 4c. Wet-Road Red Taillight Reflection Pool behind rear bumper
+  const taillightPoolTex = createTaillightPoolTexture();
+  ownedTextures.add(taillightPoolTex);
+
+  const taillightPoolMat = new THREE.MeshBasicMaterial({
+    map: taillightPoolTex,
+    color: '#ff1a2c',
+    transparent: true,
+    opacity: 0.24,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false
+  });
+  ownedMaterials.add(taillightPoolMat);
+
+  const taillightPoolGeo = new THREE.PlaneGeometry(finalSize.x * 1.45, 3.2);
+  ownedGeometries.add(taillightPoolGeo);
+
+  const taillightPoolMesh = new THREE.Mesh(taillightPoolGeo, taillightPoolMat);
+  taillightPoolMesh.rotation.x = -Math.PI / 2;
+  taillightPoolMesh.position.set(0, 0.028, finalBox.max.z + 1.35);
+  taillightPoolMesh.renderOrder = 3;
+  root.add(taillightPoolMesh);
 
   // 5. Underglow
   const underglowTex = createUnderglowTexture();
@@ -713,9 +879,10 @@ export async function loadCustomGLBCar(
   const underglowMesh = new THREE.Mesh(underglowGeo, underglowMat);
   underglowMesh.rotation.x = -Math.PI / 2;
   underglowMesh.position.y = 0.025;
+  underglowMesh.renderOrder = 3;
   root.add(underglowMesh);
 
-  // 6. Dual Exhaust NOS / Backfire Flame Cones
+  // 6. Dual-Layer NFS Heat Exhaust NOS / Backfire Flame Cones
   const rearZ = finalBox.max.z;
   const exhaustOffset = spec.body.width * 0.24;
   const leftAnchor = spec.rigOverride?.nitroAnchor?.[0] ?? [-exhaustOffset, 0.2, rearZ + 0.03];
@@ -724,27 +891,48 @@ export async function loadCustomGLBCar(
   const flameMatLeft = new THREE.MeshBasicMaterial({
     color: visuals.flameColor,
     transparent: true,
-    opacity: 0.9,
+    opacity: 0.84,
     blending: THREE.AdditiveBlending,
-    depthWrite: false
+    depthWrite: false,
+    side: THREE.DoubleSide
   });
   const flameMatRight = flameMatLeft.clone();
+  const flameCoreMatLeft = new THREE.MeshBasicMaterial({
+    color: '#ffffff',
+    transparent: true,
+    opacity: 0.96,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    side: THREE.DoubleSide
+  });
+  const flameCoreMatRight = flameCoreMatLeft.clone();
   ownedMaterials.add(flameMatLeft);
   ownedMaterials.add(flameMatRight);
+  ownedMaterials.add(flameCoreMatLeft);
+  ownedMaterials.add(flameCoreMatRight);
 
-  const flameGeo = new THREE.ConeGeometry(0.065, 0.55, 10);
-  flameGeo.rotateX(Math.PI / 2);
-  flameGeo.translate(0, 0, 0.27);
-  ownedGeometries.add(flameGeo);
+  const flameOuterGeo = new THREE.ConeGeometry(0.088, 0.72, 12);
+  flameOuterGeo.rotateX(Math.PI / 2);
+  flameOuterGeo.translate(0, 0, 0.35);
+  ownedGeometries.add(flameOuterGeo);
 
-  const flameLeft = new THREE.Mesh(flameGeo, flameMatLeft);
+  const flameCoreGeo = new THREE.ConeGeometry(0.044, 0.44, 10);
+  flameCoreGeo.rotateX(Math.PI / 2);
+  flameCoreGeo.translate(0, 0, 0.21);
+  ownedGeometries.add(flameCoreGeo);
+
+  const flameLeft = new THREE.Mesh(flameOuterGeo, flameMatLeft);
   flameLeft.position.set(leftAnchor[0], leftAnchor[1], leftAnchor[2]);
   flameLeft.visible = false;
+  const flameCoreLeft = new THREE.Mesh(flameCoreGeo, flameCoreMatLeft);
+  flameLeft.add(flameCoreLeft);
   bodyGroup.add(flameLeft);
 
-  const flameRight = new THREE.Mesh(flameGeo, flameMatRight);
+  const flameRight = new THREE.Mesh(flameOuterGeo, flameMatRight);
   flameRight.position.set(rightAnchor[0], rightAnchor[1], rightAnchor[2]);
   flameRight.visible = false;
+  const flameCoreRight = new THREE.Mesh(flameCoreGeo, flameCoreMatRight);
+  flameRight.add(flameCoreRight);
   bodyGroup.add(flameRight);
 
   // 7. Player Headlight SpotLight & Underglow PointLight
@@ -853,13 +1041,13 @@ export async function loadCustomGLBCar(
       }
     }
 
-    // Suspension compression, front steering & wheel spin
+    // Suspension compression, clamped front steering (±0.46 rad) & wheel spin
     for (let i = 0; i < 4; i++) {
       const wState = state.wheels[i];
       const pivot = wheelPivots[i];
       pivot.position.y = wheelBaseY[i] + wState.compression * 0.11;
       if (i < 2) {
-        pivot.rotation.y = wState.steerAngle;
+        pivot.rotation.y = THREE.MathUtils.clamp(wState.steerAngle, -0.46, 0.46);
       }
       wheelMeshes[i].rotation.x = -wState.spinAngle;
     }
@@ -876,28 +1064,72 @@ export async function loadCustomGLBCar(
       mat.emissiveIntensity = brakeHeat * 2.4;
     }
 
-    // Brake-reactive taillight emissive intensity
-    taillightMat.emissiveIntensity = state.brakeLight ? 4.2 : 0.75;
+    // Brake-reactive taillight emissive intensity (native or fallback) + wet-road reflection pool
+    if (nativeTaillightMaterials.length > 0) {
+      const targetEmissive = state.brakeLight ? 4.8 : 1.1;
+      for (let i = 0; i < nativeTaillightMaterials.length; i++) {
+        nativeTaillightMaterials[i].emissiveIntensity = targetEmissive;
+      }
+    } else if (fallbackTaillightMat) {
+      fallbackTaillightMat.emissiveIntensity = state.brakeLight ? 4.2 : 0.75;
+    }
+    const targetPoolOpacity = state.brakeLight ? 0.65 : 0.24;
+    taillightPoolMat.opacity +=
+      (targetPoolOpacity - taillightPoolMat.opacity) * Math.min(1, safeDt * 24);
 
-    // NOS & backfire exhaust flames
+    // Multi-layered NFS Heat NOS & backfire exhaust flames
     const showFlame = state.nitroActive || state.backfireTimer > 0;
     flameLeft.visible = showFlame;
     flameRight.visible = showFlame;
     if (showFlame) {
-      flameClock += safeDt * 60;
-      const flicker =
-        0.78 + Math.sin(flameClock * 1.9) * 0.22 + Math.cos(flameClock * 3.1) * 0.12;
-      const lenScale = state.nitroActive ? 1.35 * flicker : 0.75 * flicker;
-      const radScale = state.nitroActive ? 1.05 : 0.85;
-      flameLeft.scale.set(radScale, radScale, lenScale);
-      flameRight.scale.set(radScale, radScale, lenScale);
+      flameClock += safeDt * 72;
+      const flickerL =
+        0.74 +
+        Math.sin(flameClock * 2.1) * 0.24 +
+        Math.cos(flameClock * 4.7) * 0.14;
+      const flickerR =
+        0.74 +
+        Math.sin(flameClock * 2.35 + 1.4) * 0.24 +
+        Math.cos(flameClock * 5.1 + 0.9) * 0.14;
 
-      _tmpColor.set(currentVisuals.flameColor);
-      if (state.nitroActive) {
-        _tmpColor.lerp(_flameHot, 0.35);
+      const radJitterL = 0.88 + Math.sin(flameClock * 3.9 + 0.4) * 0.18;
+      const radJitterR = 0.88 + Math.cos(flameClock * 4.2 + 1.9) * 0.18;
+
+      const isNos = state.nitroActive;
+      const baseLen = isNos ? 1.55 : 0.92;
+      const baseRad = isNos ? 1.12 : 0.92;
+
+      flameLeft.scale.set(baseRad * radJitterL, baseRad * radJitterL, baseLen * flickerL);
+      flameRight.scale.set(baseRad * radJitterR, baseRad * radJitterR, baseLen * flickerR);
+
+      const coreLenL = 0.82 + Math.sin(flameClock * 6.3) * 0.22;
+      const coreLenR = 0.82 + Math.cos(flameClock * 6.7 + 1.1) * 0.22;
+      flameCoreLeft.scale.set(0.95, 0.95, coreLenL);
+      flameCoreRight.scale.set(0.95, 0.95, coreLenR);
+
+      const colorMix = 0.5 + 0.5 * Math.sin(flameClock * 3.3);
+      if (isNos) {
+        // Purple-blue NOS plasma outer cone + blinding white-hot inner core
+        _tmpColor.copy(_nosPlasmaOuterA).lerp(_nosPlasmaOuterB, colorMix);
+        _tmpCoreColor.copy(_flameHot);
+        flameMatLeft.opacity = 0.88;
+        flameMatRight.opacity = 0.88;
+        flameCoreMatLeft.opacity = 0.98;
+        flameCoreMatRight.opacity = 0.98;
+      } else {
+        // Fiery orange-gold shift backfire pop + hot white-yellow core
+        _tmpColor.copy(_backfireOuterA).lerp(_backfireOuterB, colorMix);
+        _tmpCoreColor.copy(_backfireCore);
+        const popAlpha = Math.min(1, 0.55 + state.backfireTimer * 3.5);
+        flameMatLeft.opacity = 0.82 * popAlpha;
+        flameMatRight.opacity = 0.82 * popAlpha;
+        flameCoreMatLeft.opacity = 0.94 * popAlpha;
+        flameCoreMatRight.opacity = 0.94 * popAlpha;
       }
-      (flameLeft.material as THREE.MeshBasicMaterial).color.copy(_tmpColor);
-      (flameRight.material as THREE.MeshBasicMaterial).color.copy(_tmpColor);
+      flameMatLeft.color.copy(_tmpColor);
+      flameMatRight.color.copy(_tmpColor);
+      flameCoreMatLeft.color.copy(_tmpCoreColor);
+      flameCoreMatRight.color.copy(_tmpCoreColor);
     }
   }
 

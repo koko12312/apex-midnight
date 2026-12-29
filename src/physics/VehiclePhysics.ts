@@ -856,17 +856,51 @@ export class VehiclePhysics {
     s.heave += this.heaveVel * dt;
 
     // Update 4 WheelRuntime entries (zero allocations)
+    // Realistic rear handbrake wheel lock + burnout wheelspin on driven wheels
     const wheelSpinDelta = (newLocalVz / wheelRadius) * dt;
+    const isFrontDriven = frontDriveSplit > 0.05;
+    const isRearDriven = rearDriveSplit > 0.05;
+    const rearLocked = handbrake > 0.35;
+    const driveDir = s.gear === 0 ? -1 : 1;
+
+    let frontSpinDelta = wheelSpinDelta;
+    if (isFrontDriven && frontSlipRatio > 0.2 && throttle > 0.15) {
+      const slipNorm = clamp((frontSlipRatio - 0.2) / 0.8, 0, 1);
+      const burnoutMult = 1.35 + slipNorm * 0.45;
+      const boosted = wheelSpinDelta * burnoutMult;
+      const minLaunchDelta = driveDir * (9 + slipNorm * 16) * dt;
+      frontSpinDelta =
+        Math.abs(boosted) < Math.abs(minLaunchDelta) ? minLaunchDelta : boosted;
+    }
+
+    let rearSpinDelta = wheelSpinDelta;
+    if (rearLocked) {
+      // Rear wheels physically lock under handbrake
+      rearSpinDelta = 0;
+    } else if (isRearDriven && rearSlipRatio > 0.2 && throttle > 0.15) {
+      const slipNorm = clamp((rearSlipRatio - 0.2) / 0.8, 0, 1);
+      const burnoutMult = 1.35 + slipNorm * 0.45;
+      const boosted = wheelSpinDelta * burnoutMult;
+      const minLaunchDelta = driveDir * (9 + slipNorm * 16) * dt;
+      rearSpinDelta =
+        Math.abs(boosted) < Math.abs(minLaunchDelta) ? minLaunchDelta : boosted;
+    }
+
     const frontSkid = clamp(
       Math.max((Math.abs(alphaFront) - 0.14) * 3.0, frontSlipRatio * 0.85),
       0,
       1
     );
+    const rearLockSkid =
+      rearLocked && speedMs > 1.5
+        ? clamp(0.8 + (handbrake - 0.35) * 0.32, 0.8, 1.0)
+        : 0;
     const rearSkid = clamp(
       Math.max(
         (Math.abs(alphaRear) - 0.12) * 3.2,
         rearSlipRatio * 0.9,
-        handbrake * (speedMs > 3 ? 0.9 : 0)
+        handbrake * (speedMs > 3 ? 0.9 : 0),
+        rearLockSkid
       ),
       0,
       1
@@ -877,7 +911,7 @@ export class VehiclePhysics {
     const wFL = s.wheels[0];
     wFL.load = loadFL;
     wFL.compression = clamp(loadFL * invCompDenom, 0.1, 1.0);
-    wFL.spinAngle = (wFL.spinAngle + wheelSpinDelta) % (Math.PI * 2);
+    wFL.spinAngle = (wFL.spinAngle + frontSpinDelta) % (Math.PI * 2);
     wFL.steerAngle = s.steerAngle;
     wFL.slipAngle = alphaFront;
     wFL.slipRatio = frontSlipRatio;
@@ -887,7 +921,7 @@ export class VehiclePhysics {
     const wFR = s.wheels[1];
     wFR.load = loadFR;
     wFR.compression = clamp(loadFR * invCompDenom, 0.1, 1.0);
-    wFR.spinAngle = (wFR.spinAngle + wheelSpinDelta) % (Math.PI * 2);
+    wFR.spinAngle = (wFR.spinAngle + frontSpinDelta) % (Math.PI * 2);
     wFR.steerAngle = s.steerAngle;
     wFR.slipAngle = alphaFront;
     wFR.slipRatio = frontSlipRatio;
@@ -897,7 +931,7 @@ export class VehiclePhysics {
     const wRL = s.wheels[2];
     wRL.load = loadRL;
     wRL.compression = clamp(loadRL * invCompDenom, 0.1, 1.0);
-    wRL.spinAngle = (wRL.spinAngle + wheelSpinDelta) % (Math.PI * 2);
+    wRL.spinAngle = (wRL.spinAngle + rearSpinDelta) % (Math.PI * 2);
     wRL.steerAngle = 0;
     wRL.slipAngle = alphaRear;
     wRL.slipRatio = rearSlipRatio;
@@ -907,7 +941,7 @@ export class VehiclePhysics {
     const wRR = s.wheels[3];
     wRR.load = loadRR;
     wRR.compression = clamp(loadRR * invCompDenom, 0.1, 1.0);
-    wRR.spinAngle = (wRR.spinAngle + wheelSpinDelta) % (Math.PI * 2);
+    wRR.spinAngle = (wRR.spinAngle + rearSpinDelta) % (Math.PI * 2);
     wRR.steerAngle = 0;
     wRR.slipAngle = alphaRear;
     wRR.slipRatio = rearSlipRatio;

@@ -9,9 +9,13 @@ export interface EffectSprites {
 const MAX_SKID_QUADS = 900;
 const SKID_HALF_WIDTH = 0.14;
 const MAX_SMOKE = 220;
-const MAX_SPARKS = 160;
+const MAX_SPARKS = 180;
 const MAX_RAIN = 650;
 const MAX_TRACKED_VEHICLES = 12;
+const TAIL_RIBBON_COUNT = 2;
+const TAIL_RIBBON_POINTS = 28;
+const TAIL_RIBBON_HALF_WIDTH = 0.068;
+const TAIL_RIBBON_MAX_AGE = 0.34;
 
 interface WheelTrail {
   active: boolean;
@@ -44,6 +48,20 @@ interface SparkParticle {
   vz: number;
   age: number;
   life: number;
+  r: number;
+  g: number;
+  b: number;
+}
+
+interface TailRibbonState {
+  xs: Float32Array;
+  ys: Float32Array;
+  zs: Float32Array;
+  ages: Float32Array;
+  intensities: Float32Array;
+  head: number;
+  count: number;
+  sampleAccum: number;
 }
 
 export class EffectsManager {
@@ -82,12 +100,24 @@ export class EffectsManager {
   private readonly rainMat: THREE.PointsMaterial;
   private readonly rainPoints: THREE.Points;
 
+  // NFS Heat glowing red taillight light-trail ribbons (2 pre-allocated ring buffers)
+  private readonly tailRibbons: [TailRibbonState, TailRibbonState];
+  private readonly tailPos: Float32Array;
+  private readonly tailCol: Float32Array;
+  private readonly tailGeo: THREE.BufferGeometry;
+  private readonly tailMat: THREE.MeshBasicMaterial;
+  private readonly tailMesh: THREE.Mesh;
+
   // Reusable scratch objects to prevent GC stutter
   private readonly tmpMat = new THREE.Matrix4();
   private readonly tmpPos = new THREE.Vector3();
   private readonly tmpQuat = new THREE.Quaternion();
   private readonly tmpScale = new THREE.Vector3();
   private readonly tmpDir = new THREE.Vector3();
+  private readonly tmpColor = new THREE.Color();
+  private readonly tmpTan = new THREE.Vector3();
+  private readonly tmpToCam = new THREE.Vector3();
+  private readonly tmpSide = new THREE.Vector3();
   private readonly tmpUp = new THREE.Vector3(0, 1, 0);
   private readonly tmpAxisZ = new THREE.Vector3(0, 0, 1);
 
@@ -204,7 +234,7 @@ export class EffectsManager {
     this.smokePoints.renderOrder = 5;
     this.scene.add(this.smokePoints);
 
-    // 3. Spark pool setup (velocity-stretched quads)
+    // 3. Spark pool setup (velocity-stretched quads with per-instance color)
     for (let i = 0; i < MAX_SPARKS; i++) {
       this.sparkPool.push({
         active: false,
@@ -215,13 +245,16 @@ export class EffectsManager {
         vy: 0,
         vz: 0,
         age: 0,
-        life: 0.35
+        life: 0.35,
+        r: 1.0,
+        g: 0.81,
+        b: 0.44
       });
     }
     this.sparkGeo = new THREE.PlaneGeometry(0.14, 0.72);
     this.sparkMat = new THREE.MeshBasicMaterial({
       map: textures.sparkSprite,
-      color: '#ffcf70',
+      color: '#ffffff',
       transparent: true,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
@@ -229,6 +262,14 @@ export class EffectsManager {
     });
     this.sparkMesh = new THREE.InstancedMesh(this.sparkGeo, this.sparkMat, MAX_SPARKS);
     this.sparkMesh.frustumCulled = false;
+    // Pre-allocate instanceColor buffer once in constructor for zero-GC updates
+    this.tmpColor.setRGB(1, 0.81, 0.44);
+    for (let i = 0; i < MAX_SPARKS; i++) {
+      this.sparkMesh.setColorAt(i, this.tmpColor);
+    }
+    if (this.sparkMesh.instanceColor) {
+      this.sparkMesh.instanceColor.needsUpdate = true;
+    }
     this.sparkMesh.count = 0;
     this.sparkMesh.renderOrder = 6;
     this.scene.add(this.sparkMesh);
@@ -256,6 +297,64 @@ export class EffectsManager {
     this.rainPoints = new THREE.Points(this.rainGeo, this.rainMat);
     this.rainPoints.frustumCulled = false;
     this.scene.add(this.rainPoints);
+
+    // 5. NFS Heat high-speed glowing red taillight light-trail ribbons (2 ring buffers)
+    const createRibbonState = (): TailRibbonState => ({
+      xs: new Float32Array(TAIL_RIBBON_POINTS),
+      ys: new Float32Array(TAIL_RIBBON_POINTS),
+      zs: new Float32Array(TAIL_RIBBON_POINTS),
+      ages: new Float32Array(TAIL_RIBBON_POINTS),
+      intensities: new Float32Array(TAIL_RIBBON_POINTS),
+      head: 0,
+      count: 0,
+      sampleAccum: 0
+    });
+    this.tailRibbons = [createRibbonState(), createRibbonState()];
+
+    const vertsPerRibbon = TAIL_RIBBON_POINTS * 2;
+    const totalTailVerts = TAIL_RIBBON_COUNT * vertsPerRibbon;
+    const segsPerRibbon = TAIL_RIBBON_POINTS - 1;
+    this.tailPos = new Float32Array(totalTailVerts * 3);
+    this.tailCol = new Float32Array(totalTailVerts * 4);
+
+    const tailIndices = new Uint16Array(TAIL_RIBBON_COUNT * segsPerRibbon * 6);
+    let idxPtr = 0;
+    for (let r = 0; r < TAIL_RIBBON_COUNT; r++) {
+      const vBase = r * vertsPerRibbon;
+      for (let s = 0; s < segsPerRibbon; s++) {
+        const a = vBase + s * 2;
+        const b = a + 1;
+        const c = a + 2;
+        const d = a + 3;
+        tailIndices[idxPtr++] = a;
+        tailIndices[idxPtr++] = b;
+        tailIndices[idxPtr++] = c;
+        tailIndices[idxPtr++] = b;
+        tailIndices[idxPtr++] = d;
+        tailIndices[idxPtr++] = c;
+      }
+    }
+
+    this.tailGeo = new THREE.BufferGeometry();
+    const tPosAttr = new THREE.BufferAttribute(this.tailPos, 3);
+    tPosAttr.setUsage(THREE.DynamicDrawUsage);
+    const tColAttr = new THREE.BufferAttribute(this.tailCol, 4);
+    tColAttr.setUsage(THREE.DynamicDrawUsage);
+    this.tailGeo.setAttribute('position', tPosAttr);
+    this.tailGeo.setAttribute('color', tColAttr);
+    this.tailGeo.setIndex(new THREE.BufferAttribute(tailIndices, 1));
+
+    this.tailMat = new THREE.MeshBasicMaterial({
+      vertexColors: true,
+      transparent: true,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide
+    });
+    this.tailMesh = new THREE.Mesh(this.tailGeo, this.tailMat);
+    this.tailMesh.frustumCulled = false;
+    this.tailMesh.renderOrder = 6;
+    this.scene.add(this.tailMesh);
   }
 
   update(
@@ -274,6 +373,7 @@ export class EffectsManager {
       this.processVehicle(i + 1, aiStates[i], quality, false);
     }
 
+    this.updateTaillightRibbons(clampedDt, playerState, cameraPos);
     this.updateSmoke(clampedDt);
     this.updateSparks(clampedDt);
     this.updateRain(clampedDt, cameraPos, quality);
@@ -343,7 +443,7 @@ export class EffectsManager {
       }
     }
 
-    // Wall-scrape sparks
+    // Wall-scrape sparks (warm metallic gold)
     if (state.wallScrapeIntensity > 0.1 && state.wallScrapePoint) {
       const sp = state.wallScrapePoint;
       const count = quality === 'low' ? 1 : isPlayer ? 3 : 2;
@@ -355,10 +455,274 @@ export class EffectsManager {
             sp.z,
             -state.vx * 0.35 + (Math.random() - 0.5) * 9,
             1.8 + Math.random() * 4.5,
-            -state.vz * 0.35 + (Math.random() - 0.5) * 9
+            -state.vz * 0.35 + (Math.random() - 0.5) * 9,
+            1.0,
+            0.81,
+            0.44
           );
         }
       }
+    }
+
+    // Fiery orange/purple exhaust backfire & nitro ember sparks from rear exhaust tips
+    if (state.backfireTimer > 0 || state.nitroActive) {
+      const spawnChance = quality === 'low' ? (isPlayer ? 0.45 : 0.12) : isPlayer ? 0.92 : 0.35;
+      if (Math.random() < spawnChance) {
+        const wRL = state.wheels[2].worldPos;
+        const wRR = state.wheels[3].worldPos;
+        const rearAxleX = (wRL.x + wRR.x) * 0.5;
+        const rearAxleZ = (wRL.z + wRR.z) * 0.5;
+        const trackW = Math.hypot(wRR.x - wRL.x, wRR.z - wRL.z) || 1.5;
+
+        const sinY = Math.sin(state.yaw);
+        const cosY = Math.cos(state.yaw);
+        const fwdX = -sinY;
+        const fwdZ = -cosY;
+        const rightX = cosY;
+        const rightZ = -sinY;
+
+        const exhaustBack = 0.86;
+        const exhaustHalfX = trackW * 0.27;
+        const exhaustY = state.y + 0.24 + state.heave;
+        const perPipe = state.backfireTimer > 0 && isPlayer && quality !== 'low' ? 2 : 1;
+
+        for (let side = -1; side <= 1; side += 2) {
+          const ex = rearAxleX - fwdX * exhaustBack + rightX * (exhaustHalfX * side);
+          const ez = rearAxleZ - fwdZ * exhaustBack + rightZ * (exhaustHalfX * side);
+
+          for (let k = 0; k < perPipe; k++) {
+            const jetSpeed = (state.nitroActive ? 11.5 : 8.5) + Math.random() * 6.5;
+            const spreadR = (Math.random() - 0.5) * 2.6;
+            const vx = state.vx * 0.68 - fwdX * jetSpeed + rightX * spreadR;
+            const vy = 0.6 + Math.random() * 2.1;
+            const vz = state.vz * 0.68 - fwdZ * jetSpeed + rightZ * spreadR;
+
+            if (state.nitroActive && Math.random() < 0.72) {
+              // Purple-violet / electric plasma NOS ember spark
+              const purpleShift = Math.random();
+              this.spawnSpark(
+                ex,
+                exhaustY,
+                ez,
+                vx,
+                vy,
+                vz,
+                0.55 + purpleShift * 0.35,
+                0.28 + (1 - purpleShift) * 0.38,
+                1.0
+              );
+            } else {
+              // Fiery orange-gold shift backfire ember spark
+              this.spawnSpark(
+                ex,
+                exhaustY,
+                ez,
+                vx,
+                vy,
+                vz,
+                1.0,
+                0.38 + Math.random() * 0.34,
+                0.08 + Math.random() * 0.1
+              );
+            }
+          }
+        }
+      }
+    }
+  }
+
+  private updateTaillightRibbons(
+    dt: number,
+    state: VehicleState,
+    cameraPos: THREE.Vector3
+  ): void {
+    const emitActive =
+      state.speedKmh > 135 || state.isDrifting || state.nitroActive;
+
+    const wRL = state.wheels[2].worldPos;
+    const wRR = state.wheels[3].worldPos;
+    const rearAxleX = (wRL.x + wRR.x) * 0.5;
+    const rearAxleZ = (wRL.z + wRR.z) * 0.5;
+    const trackW = Math.hypot(wRR.x - wRL.x, wRR.z - wRL.z) || 1.5;
+
+    const sinY = Math.sin(state.yaw);
+    const cosY = Math.cos(state.yaw);
+    const fwdX = -sinY;
+    const fwdZ = -cosY;
+    const rightX = cosY;
+    const rightZ = -sinY;
+
+    const tailBack = 0.74;
+    const tailHalfX = trackW * 0.43;
+    const tailY = state.y + 0.76 + state.heave;
+
+    const speedBoost = Math.min(1, Math.max(0, (state.speedKmh - 105) / 145));
+    const headIntensity =
+      (0.55 + speedBoost * 0.45) *
+      (state.brakeLight ? 1.35 : 1.0) *
+      (state.nitroActive ? 1.15 : 1.0);
+
+    const vertsPerRibbon = TAIL_RIBBON_POINTS * 2;
+    let anyVisible = false;
+
+    for (let r = 0; r < TAIL_RIBBON_COUNT; r++) {
+      const rb = this.tailRibbons[r];
+      const sideSign = r === 0 ? -1 : 1;
+      const hx = rearAxleX - fwdX * tailBack + rightX * (tailHalfX * sideSign);
+      const hy = tailY;
+      const hz = rearAxleZ - fwdZ * tailBack + rightZ * (tailHalfX * sideSign);
+
+      // Age existing ring-buffer samples
+      for (let i = 0; i < rb.count; i++) {
+        const idx = (rb.head - i + TAIL_RIBBON_POINTS) % TAIL_RIBBON_POINTS;
+        rb.ages[idx] += dt;
+      }
+
+      if (emitActive) {
+        if (rb.count === 0) {
+          rb.head = 0;
+          rb.count = 1;
+          rb.xs[0] = hx;
+          rb.ys[0] = hy;
+          rb.zs[0] = hz;
+          rb.ages[0] = 0;
+          rb.intensities[0] = headIntensity;
+          rb.sampleAccum = 0;
+        } else {
+          const prevX = rb.xs[rb.head];
+          const prevY = rb.ys[rb.head];
+          const prevZ = rb.zs[rb.head];
+          const dx = hx - prevX;
+          const dy = hy - prevY;
+          const dz = hz - prevZ;
+          const distSq = dx * dx + dy * dy + dz * dz;
+
+          if (distSq > 25.0) {
+            // Teleport / car reset: restart ribbon cleanly
+            rb.head = 0;
+            rb.count = 1;
+            rb.xs[0] = hx;
+            rb.ys[0] = hy;
+            rb.zs[0] = hz;
+            rb.ages[0] = 0;
+            rb.intensities[0] = headIntensity;
+            rb.sampleAccum = 0;
+          } else {
+            rb.sampleAccum += dt;
+            if (distSq > 0.06 || rb.sampleAccum >= 0.014) {
+              rb.head = (rb.head + 1) % TAIL_RIBBON_POINTS;
+              if (rb.count < TAIL_RIBBON_POINTS) {
+                rb.count++;
+              }
+              rb.sampleAccum = 0;
+            }
+            rb.xs[rb.head] = hx;
+            rb.ys[rb.head] = hy;
+            rb.zs[rb.head] = hz;
+            rb.ages[rb.head] = 0;
+            rb.intensities[rb.head] = headIntensity;
+          }
+        }
+      } else {
+        // Trim expired tail points smoothly while fading out
+        while (rb.count > 0) {
+          const oldestIdx =
+            (rb.head - (rb.count - 1) + TAIL_RIBBON_POINTS) % TAIL_RIBBON_POINTS;
+          if (rb.ages[oldestIdx] >= TAIL_RIBBON_MAX_AGE) {
+            rb.count--;
+          } else {
+            break;
+          }
+        }
+      }
+
+      const vBase = r * vertsPerRibbon;
+      if (rb.count < 2) {
+        for (let s = 0; s < TAIL_RIBBON_POINTS; s++) {
+          const cOff = (vBase + s * 2) * 4;
+          this.tailCol[cOff + 3] = 0;
+          this.tailCol[cOff + 7] = 0;
+        }
+        continue;
+      }
+
+      anyVisible = true;
+      const denom = Math.max(1, rb.count - 1);
+
+      for (let s = 0; s < TAIL_RIBBON_POINTS; s++) {
+        const clampedS = s < rb.count ? s : rb.count - 1;
+        const idx = (rb.head - clampedS + TAIL_RIBBON_POINTS) % TAIL_RIBBON_POINTS;
+        const px = rb.xs[idx];
+        const py = rb.ys[idx];
+        const pz = rb.zs[idx];
+
+        // Compute tangent along ribbon without allocations
+        const prevS = clampedS > 0 ? clampedS - 1 : 0;
+        const nextS = clampedS < rb.count - 1 ? clampedS + 1 : rb.count - 1;
+        const prevIdx = (rb.head - prevS + TAIL_RIBBON_POINTS) % TAIL_RIBBON_POINTS;
+        const nextIdx = (rb.head - nextS + TAIL_RIBBON_POINTS) % TAIL_RIBBON_POINTS;
+
+        this.tmpTan.set(
+          rb.xs[prevIdx] - rb.xs[nextIdx],
+          rb.ys[prevIdx] - rb.ys[nextIdx],
+          rb.zs[prevIdx] - rb.zs[nextIdx]
+        );
+        if (this.tmpTan.lengthSq() < 1e-6) {
+          this.tmpTan.set(fwdX, 0, fwdZ);
+        } else {
+          this.tmpTan.normalize();
+        }
+
+        this.tmpToCam.set(cameraPos.x - px, cameraPos.y - py, cameraPos.z - pz);
+        if (this.tmpToCam.lengthSq() < 1e-6) {
+          this.tmpToCam.set(0, 1, 0);
+        } else {
+          this.tmpToCam.normalize();
+        }
+
+        this.tmpSide.crossVectors(this.tmpTan, this.tmpToCam);
+        if (this.tmpSide.lengthSq() < 1e-6) {
+          this.tmpSide.set(0, 1, 0);
+        } else {
+          this.tmpSide.normalize();
+        }
+
+        const distFrac = 1 - clampedS / denom;
+        const ageFrac = Math.max(0, 1 - rb.ages[idx] / TAIL_RIBBON_MAX_AGE);
+        const fade = distFrac * distFrac * ageFrac;
+        const halfW = TAIL_RIBBON_HALF_WIDTH * (0.35 + 0.65 * distFrac);
+
+        const pOff = (vBase + s * 2) * 3;
+        this.tailPos[pOff] = px - this.tmpSide.x * halfW;
+        this.tailPos[pOff + 1] = py - this.tmpSide.y * halfW;
+        this.tailPos[pOff + 2] = pz - this.tmpSide.z * halfW;
+
+        this.tailPos[pOff + 3] = px + this.tmpSide.x * halfW;
+        this.tailPos[pOff + 4] = py + this.tmpSide.y * halfW;
+        this.tailPos[pOff + 5] = pz + this.tmpSide.z * halfW;
+
+        const alpha = s < rb.count ? Math.min(0.92, fade * 0.78 * rb.intensities[idx]) : 0;
+        const cr = 1.0;
+        const cg = 0.06 + 0.14 * distFrac;
+        const cb = 0.1 + 0.08 * distFrac;
+
+        const cOff = (vBase + s * 2) * 4;
+        this.tailCol[cOff] = cr;
+        this.tailCol[cOff + 1] = cg;
+        this.tailCol[cOff + 2] = cb;
+        this.tailCol[cOff + 3] = alpha;
+
+        this.tailCol[cOff + 4] = cr;
+        this.tailCol[cOff + 5] = cg;
+        this.tailCol[cOff + 6] = cb;
+        this.tailCol[cOff + 7] = alpha;
+      }
+    }
+
+    this.tailMesh.visible = anyVisible;
+    if (anyVisible) {
+      (this.tailGeo.getAttribute('position') as THREE.BufferAttribute).needsUpdate = true;
+      (this.tailGeo.getAttribute('color') as THREE.BufferAttribute).needsUpdate = true;
     }
   }
 
@@ -483,7 +847,10 @@ export class EffectsManager {
     z: number,
     vx: number,
     vy: number,
-    vz: number
+    vz: number,
+    r = 1.0,
+    g = 0.81,
+    b = 0.44
   ): void {
     const s = this.sparkPool[this.sparkCursor];
     this.sparkCursor = (this.sparkCursor + 1) % MAX_SPARKS;
@@ -497,6 +864,9 @@ export class EffectsManager {
     s.vz = vz;
     s.age = 0;
     s.life = 0.22 + Math.random() * 0.22;
+    s.r = r;
+    s.g = g;
+    s.b = b;
   }
 
   private updateSparks(dt: number): void {
@@ -530,12 +900,19 @@ export class EffectsManager {
       const stretch = Math.max(0.4, Math.min(2.4, speed * 0.12)) * (1 - t * 0.6);
       this.tmpScale.set(1 - t * 0.5, stretch, 1);
       this.tmpMat.compose(this.tmpPos, this.tmpQuat, this.tmpScale);
-      this.sparkMesh.setMatrixAt(visibleCount++, this.tmpMat);
+      const fade = 1 - t * 0.75;
+      this.tmpColor.setRGB(s.r * fade, s.g * fade, s.b * fade);
+      this.sparkMesh.setMatrixAt(visibleCount, this.tmpMat);
+      this.sparkMesh.setColorAt(visibleCount, this.tmpColor);
+      visibleCount++;
     }
 
     this.sparkMesh.count = visibleCount;
     if (visibleCount > 0) {
       this.sparkMesh.instanceMatrix.needsUpdate = true;
+      if (this.sparkMesh.instanceColor) {
+        this.sparkMesh.instanceColor.needsUpdate = true;
+      }
     }
     // Prevent unused field warning if any
     void this.tmpAxisZ;
@@ -600,6 +977,13 @@ export class EffectsManager {
       this.sparkPool[i].active = false;
     }
     this.sparkMesh.count = 0;
+
+    for (let r = 0; r < TAIL_RIBBON_COUNT; r++) {
+      this.tailRibbons[r].head = 0;
+      this.tailRibbons[r].count = 0;
+      this.tailRibbons[r].sampleAccum = 0;
+    }
+    this.tailMesh.visible = false;
   }
 
   dispose(): void {
@@ -618,5 +1002,9 @@ export class EffectsManager {
     this.scene.remove(this.rainPoints);
     this.rainGeo.dispose();
     this.rainMat.dispose();
+
+    this.scene.remove(this.tailMesh);
+    this.tailGeo.dispose();
+    this.tailMat.dispose();
   }
 }

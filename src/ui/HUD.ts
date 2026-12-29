@@ -16,6 +16,8 @@ export interface RaceHudData {
   checkpoints: { x: number; z: number }[];
   aiPositions: { x: number; z: number }[];
   playerPos: { x: number; z: number; yaw: number };
+  idleRpm?: number;
+  redlineRpm?: number;
 }
 
 export interface FinishResultData {
@@ -53,6 +55,47 @@ function formatTimeMs(ms: number): string {
   return `${mStr}:${sStr}.${cStr}`;
 }
 
+function getOrdinalSuffix(n: number): string {
+  const mod100 = n % 100;
+  if (mod100 >= 11 && mod100 <= 13) return 'TH';
+  switch (n % 10) {
+    case 1:
+      return 'ST';
+    case 2:
+      return 'ND';
+    case 3:
+      return 'RD';
+    default:
+      return 'TH';
+  }
+}
+
+function getModeSubtitle(mode: GameMode): string {
+  switch (mode) {
+    case 'race':
+      return 'NIGHT CIRCUIT';
+    case 'drift':
+      return 'DRIFT ZONE';
+    case 'time_attack':
+      return 'TIME ATTACK';
+    case 'free_roam':
+      return 'MIAMI NIGHT';
+  }
+}
+
+function getModeTitle(mode: GameMode): string {
+  switch (mode) {
+    case 'race':
+      return 'RACE';
+    case 'drift':
+      return 'DRIFT';
+    case 'time_attack':
+      return 'HOTLAP';
+    case 'free_roam':
+      return 'CRUISE';
+  }
+}
+
 export class HUD {
   private readonly root: HTMLElement;
   private readonly input: InputManager;
@@ -65,9 +108,16 @@ export class HUD {
 
   private readonly minimapCanvas: HTMLCanvasElement;
   private readonly minimapCtx: CanvasRenderingContext2D | null;
+  private readonly minimapBgGrad: CanvasGradient | null;
+  private readonly minimapConeGrad: CanvasGradient | null;
 
-  private readonly posCellEl: HTMLDivElement;
-  private readonly posValEl: HTMLDivElement;
+  private readonly posRankWrapEl: HTMLDivElement;
+  private readonly posNumEl: HTMLSpanElement;
+  private readonly posOrdEl: HTMLSpanElement;
+  private readonly posTotalEl: HTMLSpanElement;
+  private readonly posModeTitleEl: HTMLDivElement;
+  private readonly posSubEl: HTMLDivElement;
+
   private readonly lapCellEl: HTMLDivElement;
   private readonly lapValEl: HTMLDivElement;
   private readonly timeLabelEl: HTMLDivElement;
@@ -84,12 +134,14 @@ export class HUD {
   private readonly countdownEl: HTMLDivElement;
   private readonly speedTrapEl: HTMLDivElement;
 
+  private readonly tachWrapEl: HTMLDivElement;
   private readonly rpmArcEl: SVGPathElement;
   private readonly speedValEl: HTMLDivElement;
   private readonly speedUnitEl: HTMLDivElement;
-  private readonly gearEl: HTMLDivElement;
-  private readonly nosFillEl: HTMLDivElement;
-  private readonly nosPctEl: HTMLSpanElement;
+  private readonly gearEl: HTMLSpanElement;
+  private readonly nosRowEl: HTMLDivElement;
+  private readonly nosBottleEls: HTMLDivElement[];
+  private readonly nosFillEls: HTMLDivElement[];
   private readonly turboFillEl: HTMLDivElement;
   private readonly turboValEl: HTMLSpanElement;
 
@@ -101,13 +153,25 @@ export class HUD {
   private readonly finishBodyEl: HTMLDivElement;
   private readonly muteBtnEl: HTMLButtonElement;
 
-  private readonly arcTotalLength = 345.575; // 240deg arc radius ~82.5 -> 2*pi*82.5*(240/360)
+  // 250 deg arc on radius 78 -> 2 * pi * 78 * (250 / 360) = 340.3392
+  private readonly arcTotalLength = 340.34;
   private isTouchDevice: boolean;
   private mutedVisual = false;
   private wheelPointerId: number | null = null;
   private wheelCenterX = 0;
   private wheelCenterY = 0;
   private cleanupFns: (() => void)[] = [];
+
+  // Lightweight caches to minimize per-frame DOM churn
+  private lastSpeed = -1;
+  private lastUnit = '';
+  private lastGear = -99;
+  private lastRedline = false;
+  private lastNosActive = false;
+  private lastPos = -1;
+  private lastTotalRacers = -1;
+  private lastLap = -1;
+  private lastTotalLaps = -1;
 
   constructor(
     root: HTMLElement,
@@ -120,23 +184,26 @@ export class HUD {
     this.isTouchDevice =
       'ontouchstart' in window || (navigator.maxTouchPoints ?? 0) > 0;
 
-    // 1. Main HUD Container
+    // 1. Main NFS Heat Minimalist HUD Container
     this.hudEl = document.createElement('div');
     this.hudEl.className = 'hud-root hidden';
     this.hudEl.innerHTML = `
       <div class="hud-top-row">
-        <div class="hud-minimap-wrap glass-panel">
-          <canvas class="hud-minimap-canvas" width="144" height="144"></canvas>
+        <div class="hud-pos-cluster">
+          <div class="hud-pos-rank" data-pos="rank">
+            <span class="hud-pos-num" data-pos="num">1</span><span class="hud-pos-ord" data-pos="ord">ST</span>
+            <span class="hud-pos-div">/</span>
+            <span class="hud-pos-total" data-pos="total">6</span>
+          </div>
+          <div class="hud-pos-mode-title hidden" data-pos="mode-title">DRIFT</div>
+          <div class="hud-pos-sub" data-pos="sub">NIGHT CIRCUIT</div>
         </div>
+
         <div class="hud-center-stack">
-          <div class="hud-race-bar glass-panel">
-            <div class="hud-stat-cell" data-cell="pos">
-              <div class="hud-stat-label">POS</div>
-              <div class="hud-stat-value accent" data-val="pos">1/4</div>
-            </div>
+          <div class="hud-race-bar">
             <div class="hud-stat-cell" data-cell="lap">
               <div class="hud-stat-label">LAP</div>
-              <div class="hud-stat-value" data-val="lap">1/3</div>
+              <div class="hud-stat-value accent" data-val="lap">1/3</div>
             </div>
             <div class="hud-stat-cell">
               <div class="hud-stat-label" data-label="time">TIME</div>
@@ -147,7 +214,7 @@ export class HUD {
               <div class="hud-stat-value amber" data-val="sub">--:--.--</div>
             </div>
           </div>
-          <div class="hud-drift-banner glass-panel hidden">
+          <div class="hud-drift-banner hidden">
             <div>
               <span class="hud-drift-score" data-drift="curr">0</span>
               <span class="hud-drift-mult" data-drift="mult">x1.0</span>
@@ -156,6 +223,7 @@ export class HUD {
           </div>
           <div class="hud-speedtrap hidden"></div>
         </div>
+
         <div class="hud-top-actions">
           <button class="hud-icon-btn" data-act="cam" title="Cycle Camera (C)">CAM</button>
           <button class="hud-icon-btn" data-act="rst" title="Reset Car (R)">RST</button>
@@ -163,58 +231,91 @@ export class HUD {
           <button class="hud-icon-btn" data-act="pause" title="Pause (Esc)">II</button>
         </div>
       </div>
+
       <div class="hud-countdown hidden"></div>
+
+      <div class="hud-minimap-wrap">
+        <canvas class="hud-minimap-canvas" width="180" height="180"></canvas>
+      </div>
+
       <div class="hud-bottom-row">
-        <div class="hud-tach-wrap glass-panel">
-          <svg class="hud-tach-svg" viewBox="0 0 200 165">
-            <defs>
-              <linearGradient id="tachGrad" x1="0%" y1="100%" x2="100%" y2="0%">
-                <stop offset="0%" stop-color="#00f0ff" />
-                <stop offset="72%" stop-color="#ffb800" />
-                <stop offset="100%" stop-color="#ff2a85" />
-              </linearGradient>
-            </defs>
-            <path
-              d="M 28.5 141.2 A 82.5 82.5 0 1 1 171.5 141.2"
-              fill="none"
-              stroke="rgba(255,255,255,0.12)"
-              stroke-width="11"
-              stroke-linecap="round"
-            />
-            <path
-              data-tach="arc"
-              d="M 28.5 141.2 A 82.5 82.5 0 1 1 171.5 141.2"
-              fill="none"
-              stroke="url(#tachGrad)"
-              stroke-width="11"
-              stroke-linecap="round"
-              stroke-dasharray="345.575"
-              stroke-dashoffset="345.575"
-            />
-          </svg>
-          <div class="hud-tach-center">
-            <div class="hud-speed-val" data-tach="speed">0</div>
-            <div class="hud-speed-unit" data-tach="unit">KM/H</div>
-            <div class="hud-gear-pill" data-tach="gear">N</div>
-          </div>
-          <div class="hud-bars-row">
-            <div class="hud-mini-meter">
-              <div class="hud-mini-meter-head">
-                <span>NOS</span>
-                <span data-bar="nos-pct">100%</span>
-              </div>
-              <div class="hud-meter-track">
-                <div class="hud-meter-fill nos" data-bar="nos-fill"></div>
+        <div class="hud-tach-wrap">
+          <div class="hud-tach-ring">
+            <svg class="hud-tach-svg" viewBox="0 0 200 200" aria-hidden="true">
+              <defs>
+                <linearGradient id="tachGrad" x1="12%" y1="88%" x2="88%" y2="12%">
+                  <stop offset="0%" stop-color="#00f0ff" />
+                  <stop offset="52%" stop-color="#d8fbff" />
+                  <stop offset="76%" stop-color="#ffffff" />
+                  <stop offset="89%" stop-color="#ff3366" />
+                  <stop offset="100%" stop-color="#ff1040" />
+                </linearGradient>
+                <filter id="tachGlow" x="-20%" y="-20%" width="140%" height="140%">
+                  <feGaussianBlur stdDeviation="2.4" result="blur" />
+                  <feMerge>
+                    <feMergeNode in="blur" />
+                    <feMergeNode in="SourceGraphic" />
+                  </feMerge>
+                </filter>
+              </defs>
+              <path
+                d="M 36.11 144.74 A 78 78 0 1 1 163.89 144.74"
+                fill="none"
+                stroke="rgba(255,255,255,0.12)"
+                stroke-width="9.5"
+                stroke-linecap="round"
+              />
+              <path
+                d="M 176.82 86.46 A 78 78 0 0 1 163.89 144.74"
+                fill="none"
+                stroke="rgba(255,20,68,0.34)"
+                stroke-width="9.5"
+                stroke-linecap="round"
+              />
+              <path
+                d="M 46.75 137.28 A 65 65 0 1 1 153.25 137.28"
+                fill="none"
+                stroke="rgba(255,255,255,0.08)"
+                stroke-width="1.2"
+              />
+              <path
+                data-tach="arc"
+                d="M 36.11 144.74 A 78 78 0 1 1 163.89 144.74"
+                fill="none"
+                stroke="url(#tachGrad)"
+                stroke-width="9.5"
+                stroke-linecap="round"
+                stroke-dasharray="340.34"
+                stroke-dashoffset="340.34"
+                filter="url(#tachGlow)"
+              />
+            </svg>
+            <div class="hud-tach-center">
+              <div class="hud-speed-val" data-tach="speed">0</div>
+              <div class="hud-speed-unit" data-tach="unit">KM/H</div>
+              <div class="hud-gear-row">
+                <span class="hud-gear-val" data-tach="gear">N</span>
               </div>
             </div>
-            <div class="hud-mini-meter">
-              <div class="hud-mini-meter-head">
-                <span>BOOST</span>
-                <span data-bar="turbo-val">0.0</span>
+          </div>
+
+          <div class="hud-nos-boost-panel">
+            <div class="hud-nos-row" data-nos="row">
+              <span class="hud-nos-label">NOS</span>
+              <div class="hud-nos-bottles">
+                <div class="hud-nos-bottle"><div class="hud-nos-fill" data-nos-seg="0"></div></div>
+                <div class="hud-nos-bottle"><div class="hud-nos-fill" data-nos-seg="1"></div></div>
+                <div class="hud-nos-bottle"><div class="hud-nos-fill" data-nos-seg="2"></div></div>
+                <div class="hud-nos-bottle"><div class="hud-nos-fill" data-nos-seg="3"></div></div>
+                <div class="hud-nos-bottle"><div class="hud-nos-fill" data-nos-seg="4"></div></div>
               </div>
-              <div class="hud-meter-track">
-                <div class="hud-meter-fill turbo" data-bar="turbo-fill"></div>
+            </div>
+            <div class="hud-boost-row">
+              <span class="hud-boost-label">PSI</span>
+              <div class="hud-boost-track">
+                <div class="hud-boost-fill" data-bar="turbo-fill"></div>
               </div>
+              <span class="hud-boost-val" data-bar="turbo-val">0.0</span>
             </div>
           </div>
         </div>
@@ -283,12 +384,33 @@ export class HUD {
     this.root.appendChild(this.pauseEl);
     this.root.appendChild(this.finishEl);
 
-    // Cache DOM refs
+    // Cache DOM refs & minimap gradients
     this.minimapCanvas = this.hudEl.querySelector('.hud-minimap-canvas') as HTMLCanvasElement;
     this.minimapCtx = this.minimapCanvas.getContext('2d');
+    if (this.minimapCtx) {
+      const half = this.minimapCanvas.width * 0.5;
+      const bgGrad = this.minimapCtx.createRadialGradient(half, half, 8, half, half, half);
+      bgGrad.addColorStop(0, 'rgba(10, 18, 34, 0.78)');
+      bgGrad.addColorStop(0.74, 'rgba(6, 11, 22, 0.88)');
+      bgGrad.addColorStop(1, 'rgba(3, 6, 14, 0.96)');
+      this.minimapBgGrad = bgGrad;
 
-    this.posCellEl = this.hudEl.querySelector('[data-cell="pos"]') as HTMLDivElement;
-    this.posValEl = this.hudEl.querySelector('[data-val="pos"]') as HTMLDivElement;
+      const coneGrad = this.minimapCtx.createLinearGradient(0, 0, 0, -42);
+      coneGrad.addColorStop(0, 'rgba(0, 240, 255, 0.28)');
+      coneGrad.addColorStop(1, 'rgba(0, 240, 255, 0)');
+      this.minimapConeGrad = coneGrad;
+    } else {
+      this.minimapBgGrad = null;
+      this.minimapConeGrad = null;
+    }
+
+    this.posRankWrapEl = this.hudEl.querySelector('[data-pos="rank"]') as HTMLDivElement;
+    this.posNumEl = this.hudEl.querySelector('[data-pos="num"]') as HTMLSpanElement;
+    this.posOrdEl = this.hudEl.querySelector('[data-pos="ord"]') as HTMLSpanElement;
+    this.posTotalEl = this.hudEl.querySelector('[data-pos="total"]') as HTMLSpanElement;
+    this.posModeTitleEl = this.hudEl.querySelector('[data-pos="mode-title"]') as HTMLDivElement;
+    this.posSubEl = this.hudEl.querySelector('[data-pos="sub"]') as HTMLDivElement;
+
     this.lapCellEl = this.hudEl.querySelector('[data-cell="lap"]') as HTMLDivElement;
     this.lapValEl = this.hudEl.querySelector('[data-val="lap"]') as HTMLDivElement;
     this.timeLabelEl = this.hudEl.querySelector('[data-label="time"]') as HTMLDivElement;
@@ -305,12 +427,15 @@ export class HUD {
     this.countdownEl = this.hudEl.querySelector('.hud-countdown') as HTMLDivElement;
     this.speedTrapEl = this.hudEl.querySelector('.hud-speedtrap') as HTMLDivElement;
 
+    this.tachWrapEl = this.hudEl.querySelector('.hud-tach-wrap') as HTMLDivElement;
     this.rpmArcEl = this.hudEl.querySelector('[data-tach="arc"]') as SVGPathElement;
     this.speedValEl = this.hudEl.querySelector('[data-tach="speed"]') as HTMLDivElement;
     this.speedUnitEl = this.hudEl.querySelector('[data-tach="unit"]') as HTMLDivElement;
-    this.gearEl = this.hudEl.querySelector('[data-tach="gear"]') as HTMLDivElement;
-    this.nosFillEl = this.hudEl.querySelector('[data-bar="nos-fill"]') as HTMLDivElement;
-    this.nosPctEl = this.hudEl.querySelector('[data-bar="nos-pct"]') as HTMLSpanElement;
+    this.gearEl = this.hudEl.querySelector('[data-tach="gear"]') as HTMLSpanElement;
+
+    this.nosRowEl = this.hudEl.querySelector('[data-nos="row"]') as HTMLDivElement;
+    this.nosBottleEls = Array.from(this.hudEl.querySelectorAll<HTMLDivElement>('.hud-nos-bottle'));
+    this.nosFillEls = Array.from(this.hudEl.querySelectorAll<HTMLDivElement>('[data-nos-seg]'));
     this.turboFillEl = this.hudEl.querySelector('[data-bar="turbo-fill"]') as HTMLDivElement;
     this.turboValEl = this.hudEl.querySelector('[data-bar="turbo-val"]') as HTMLSpanElement;
 
@@ -415,7 +540,6 @@ export class HUD {
     const updateWheel = (clientX: number, clientY: number) => {
       const dx = clientX - this.wheelCenterX;
       const dy = clientY - this.wheelCenterY;
-      // Angle relative to top (0 rad = straight up)
       const angle = Math.atan2(dx, -dy);
       const maxRad = Math.PI * 0.55;
       const clamped = Math.max(-maxRad, Math.min(maxRad, angle));
@@ -473,17 +597,29 @@ export class HUD {
     const isDrift = mode === 'drift';
     const isTimeAttack = mode === 'time_attack';
 
-    this.posCellEl.classList.toggle('hidden', !isRace);
+    this.posRankWrapEl.classList.toggle('hidden', !isRace);
+    this.posModeTitleEl.classList.toggle('hidden', isRace);
+    if (!isRace) {
+      this.posModeTitleEl.textContent = getModeTitle(mode);
+    }
+    this.posSubEl.textContent = getModeSubtitle(mode);
+
     this.lapCellEl.classList.toggle('hidden', !isRace && !isTimeAttack);
     this.subCellEl.classList.toggle('hidden', mode === 'free_roam');
 
     if (isDrift) {
       this.timeLabelEl.textContent = 'TIME LEFT';
-      this.subLabelEl.textContent = 'DRIFT SCORE';
+      this.subLabelEl.textContent = 'SCORE';
     } else {
       this.timeLabelEl.textContent = 'TIME';
-      this.subLabelEl.textContent = 'BEST LAP';
+      this.subLabelEl.textContent = 'BEST';
     }
+
+    // Reset cached values on mode entry
+    this.lastPos = -1;
+    this.lastTotalRacers = -1;
+    this.lastLap = -1;
+    this.lastTotalLaps = -1;
   }
 
   private applyTouchLayout(settings: GameSettings): void {
@@ -492,6 +628,7 @@ export class HUD {
       (settings.showTouchControls === 'auto' && this.isTouchDevice);
 
     this.touchEl.classList.toggle('hidden', !showTouch);
+    this.hudEl.classList.toggle('touch-active', showTouch);
     this.steerBtnsWrap.classList.toggle('hidden', settings.steeringMode !== 'buttons');
     this.wheelEl.classList.toggle('hidden', settings.steeringMode !== 'wheel');
     this.shiftColEl.classList.toggle('hidden', !settings.manualTransmission);
@@ -511,38 +648,85 @@ export class HUD {
   ): void {
     this.applyTouchLayout(settings);
 
-    // Speed & Gear
+    // Speed & Unit
     const speed =
       settings.units === 'mph'
         ? Math.round(state.speedKmh * 0.621371)
         : Math.round(state.speedKmh);
-    this.speedValEl.textContent = String(speed);
-    this.speedUnitEl.textContent = settings.units === 'mph' ? 'MPH' : 'KM/H';
+    if (speed !== this.lastSpeed) {
+      this.lastSpeed = speed;
+      this.speedValEl.textContent = String(speed);
+    }
 
-    if (state.gear < 0) this.gearEl.textContent = 'R';
-    else if (state.gear === 0) this.gearEl.textContent = 'N';
-    else this.gearEl.textContent = String(state.gear);
+    const unitStr = settings.units === 'mph' ? 'MPH' : 'KM/H';
+    if (unitStr !== this.lastUnit) {
+      this.lastUnit = unitStr;
+      this.speedUnitEl.textContent = unitStr;
+    }
 
-    // RPM Arc (normalize 800..9000 roughly)
-    const rpmNorm = Math.max(0, Math.min(1, (state.rpm - 800) / 8000));
+    // Gear (VehiclePhysics uses gear === 0 for Reverse, 1+ for forward gears)
+    if (state.gear !== this.lastGear) {
+      this.lastGear = state.gear;
+      if (state.gear <= 0) this.gearEl.textContent = 'R';
+      else this.gearEl.textContent = String(state.gear);
+    }
+
+    // RPM Arc scaled dynamically to each real car's factory idle..redline range
+    const idleRpm = raceData.idleRpm ?? 850;
+    const redlineRpm = raceData.redlineRpm ?? 7500;
+    const maxScaleRpm = redlineRpm * 1.06;
+    const rpmNorm = Math.max(
+      0,
+      Math.min(1, (state.rpm - idleRpm) / Math.max(1000, maxScaleRpm - idleRpm))
+    );
     const dashOffset = this.arcTotalLength * (1 - rpmNorm);
     this.rpmArcEl.style.strokeDashoffset = dashOffset.toFixed(1);
 
-    // NOS & Turbo
-    const nosPct = Math.max(0, Math.min(100, Math.round(state.nitro * 100)));
-    this.nosFillEl.style.width = `${nosPct}%`;
-    this.nosPctEl.textContent = `${nosPct}%`;
+    const isRedline = state.rpm >= redlineRpm * 0.92;
+    if (isRedline !== this.lastRedline) {
+      this.lastRedline = isRedline;
+      this.tachWrapEl.classList.toggle('redline', isRedline);
+    }
 
+    // 5 Segmented Glowing Cyan NOS Bottles (state.nitro is 0..100, 20% per bottle)
+    const nosRatio = Math.max(0, Math.min(1, state.nitro / 100));
+    for (let i = 0; i < 5; i++) {
+      const segFill = Math.max(0, Math.min(1, (nosRatio - i * 0.2) * 5));
+      this.nosFillEls[i].style.width = `${(segFill * 100).toFixed(1)}%`;
+      this.nosBottleEls[i].classList.toggle('full', segFill >= 0.99);
+      this.nosBottleEls[i].classList.toggle('empty', segFill <= 0.01);
+    }
+
+    if (state.nitroActive !== this.lastNosActive) {
+      this.lastNosActive = state.nitroActive;
+      this.nosRowEl.classList.toggle('active', state.nitroActive);
+    }
+
+    // Compact Boost PSI readout
     const psi = Math.max(0, state.turboPsi);
     const psiNorm = Math.min(100, (psi / 24) * 100);
     this.turboFillEl.style.width = `${psiNorm.toFixed(0)}%`;
-    this.turboValEl.textContent = `${psi.toFixed(1)} PSI`;
+    this.turboValEl.textContent = psi.toFixed(1);
 
-    // Top-center race info
-    if (raceData.mode === 'race') {
-      this.posValEl.textContent = `${raceData.position}/${raceData.totalRacers}`;
+    // Top-Left Position indicator (Race mode)
+    if (
+      raceData.mode === 'race' &&
+      (raceData.position !== this.lastPos || raceData.totalRacers !== this.lastTotalRacers)
+    ) {
+      this.lastPos = raceData.position;
+      this.lastTotalRacers = raceData.totalRacers;
+      this.posNumEl.textContent = String(raceData.position);
+      this.posOrdEl.textContent = getOrdinalSuffix(raceData.position);
+      this.posTotalEl.textContent = String(raceData.totalRacers);
     }
-    if (raceData.mode === 'race' || raceData.mode === 'time_attack') {
+
+    // Top-Center Lap / Time / Best
+    if (
+      (raceData.mode === 'race' || raceData.mode === 'time_attack') &&
+      (raceData.lap !== this.lastLap || raceData.totalLaps !== this.lastTotalLaps)
+    ) {
+      this.lastLap = raceData.lap;
+      this.lastTotalLaps = raceData.totalLaps;
       this.lapValEl.textContent = `${raceData.lap}/${raceData.totalLaps}`;
     }
 
@@ -589,7 +773,7 @@ export class HUD {
       this.speedTrapEl.classList.add('hidden');
     }
 
-    // Minimap
+    // Circular Minimap
     this.drawMinimap(raceData);
   }
 
@@ -601,19 +785,38 @@ export class HUD {
     const h = this.minimapCanvas.height;
     const cx = w * 0.5;
     const cy = h * 0.5;
-    const scale = 0.24;
+    const radius = cx - 2;
+    const scale = 0.28;
 
     ctx.clearRect(0, 0, w, h);
-    ctx.fillStyle = 'rgba(6, 10, 18, 0.85)';
-    ctx.fillRect(0, 0, w, h);
 
     ctx.save();
+    // Circular radar mask
+    ctx.beginPath();
+    ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+    ctx.clip();
+
+    // Midnight radial backdrop
+    ctx.fillStyle = this.minimapBgGrad ?? 'rgba(6, 10, 20, 0.88)';
+    ctx.fillRect(0, 0, w, h);
+
+    // Subtle radar range rings
+    ctx.strokeStyle = 'rgba(0, 240, 255, 0.11)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.arc(cx, cy, radius * 0.4, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(cx, cy, radius * 0.75, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // World-space rotated map (player heading always UP)
+    ctx.save();
     ctx.translate(cx, cy);
-    // Rotate map opposite to player yaw so player heading is always UP
     ctx.rotate(data.playerPos.yaw);
     ctx.translate(-data.playerPos.x * scale, -data.playerPos.z * scale);
 
-    // Track spline
+    // Clean glowing road ribbon
     const pts = data.minimapPoints;
     if (pts.length > 1) {
       ctx.beginPath();
@@ -622,12 +825,21 @@ export class HUD {
         ctx.lineTo(pts[i].x * scale, pts[i].z * scale);
       }
       ctx.closePath();
-      ctx.lineWidth = 7;
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.22)';
+      ctx.lineJoin = 'round';
+
+      // Dark road casing
+      ctx.lineWidth = 11;
+      ctx.strokeStyle = 'rgba(20, 32, 54, 0.88)';
       ctx.stroke();
 
-      ctx.lineWidth = 2.5;
-      ctx.strokeStyle = 'rgba(0, 240, 255, 0.75)';
+      // Frosted silver-cyan road surface
+      ctx.lineWidth = 5.5;
+      ctx.strokeStyle = 'rgba(210, 242, 255, 0.36)';
+      ctx.stroke();
+
+      // Crisp glowing neon racing line
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = 'rgba(0, 240, 255, 0.88)';
       ctx.stroke();
     }
 
@@ -636,35 +848,55 @@ export class HUD {
     for (let i = 0; i < data.checkpoints.length; i++) {
       const cp = data.checkpoints[i];
       ctx.beginPath();
-      ctx.arc(cp.x * scale, cp.z * scale, 2.5, 0, Math.PI * 2);
+      ctx.arc(cp.x * scale, cp.z * scale, 2.8, 0, Math.PI * 2);
       ctx.fill();
     }
 
-    // AI Racers
-    ctx.fillStyle = '#ff2a85';
+    // Rival dots (neon magenta with bright center)
     for (let i = 0; i < data.aiPositions.length; i++) {
       const ai = data.aiPositions[i];
+      const ax = ai.x * scale;
+      const az = ai.z * scale;
       ctx.beginPath();
-      ctx.arc(ai.x * scale, ai.z * scale, 4, 0, Math.PI * 2);
+      ctx.arc(ax, az, 4.8, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(255, 42, 133, 0.95)';
+      ctx.fill();
+
+      ctx.beginPath();
+      ctx.arc(ax, az, 1.8, 0, Math.PI * 2);
+      ctx.fillStyle = '#ffffff';
       ctx.fill();
     }
 
     ctx.restore();
 
-    // Player triangle at center pointing up
+    // Forward radar cone + Player chevron at center
     ctx.save();
     ctx.translate(cx, cy);
+
+    if (this.minimapConeGrad) {
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.lineTo(-20, -40);
+      ctx.lineTo(20, -40);
+      ctx.closePath();
+      ctx.fillStyle = this.minimapConeGrad;
+      ctx.fill();
+    }
+
     ctx.beginPath();
-    ctx.moveTo(0, -7);
-    ctx.lineTo(5, 5);
-    ctx.lineTo(0, 2.5);
-    ctx.lineTo(-5, 5);
+    ctx.moveTo(0, -9);
+    ctx.lineTo(6.2, 6);
+    ctx.lineTo(0, 2.8);
+    ctx.lineTo(-6.2, 6);
     ctx.closePath();
     ctx.fillStyle = '#00f0ff';
     ctx.fill();
-    ctx.lineWidth = 1.5;
+    ctx.lineWidth = 1.6;
     ctx.strokeStyle = '#ffffff';
     ctx.stroke();
+    ctx.restore();
+
     ctx.restore();
   }
 

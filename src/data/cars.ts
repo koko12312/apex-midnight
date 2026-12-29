@@ -530,6 +530,12 @@ export const CAR_ROSTER: CarSpec[] = [
     yawInertiaFactor: 0.84,
     defaultColor: '#d41c24',
     glbPath: './assets/cars/ferrari_458.glb',
+    rigOverride: {
+      nitroAnchor: [
+        [-0.09, 0.24, 2.24],
+        [0.09, 0.24, 2.24]
+      ]
+    },
     body: {
       length: 4.527,
       width: 1.937,

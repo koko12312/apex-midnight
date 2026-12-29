@@ -147,15 +147,15 @@ body {
 }
 
 /* ===========================
-   HUD ROOT & LAYOUT
+   HUD ROOT & NFS HEAT MINIMALIST LAYOUT
    =========================== */
 .hud-root {
   position: fixed;
   inset: 0;
   pointer-events: none;
   z-index: 20;
-  padding: calc(14px + var(--safe-top)) calc(16px + var(--safe-right))
-    calc(14px + var(--safe-bottom)) calc(16px + var(--safe-left));
+  padding: calc(16px + var(--safe-top)) calc(20px + var(--safe-right))
+    calc(18px + var(--safe-bottom)) calc(20px + var(--safe-left));
   display: flex;
   flex-direction: column;
   justify-content: space-between;
@@ -163,65 +163,164 @@ body {
 
 .hud-top-row {
   display: grid;
-  grid-template-columns: 180px 1fr 180px;
+  grid-template-columns: minmax(150px, 220px) 1fr minmax(150px, 220px);
   align-items: start;
   gap: 12px;
 }
 
-/* Minimap */
+/* Top-Left Position & Mode Indicator */
+.hud-pos-cluster {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  padding-left: 10px;
+  border-left: 2.5px solid var(--cyan);
+  background: linear-gradient(90deg, rgba(6, 10, 20, 0.5) 0%, rgba(6, 10, 20, 0) 100%);
+  padding-top: 2px;
+  padding-bottom: 3px;
+  padding-right: 14px;
+  border-radius: 0 8px 8px 0;
+}
+
+.hud-pos-rank {
+  display: flex;
+  align-items: baseline;
+  line-height: 0.9;
+  font-family: var(--font-display);
+  font-style: italic;
+  font-weight: 900;
+  text-shadow: 0 2px 14px rgba(0, 0, 0, 0.88), 0 0 18px rgba(0, 240, 255, 0.28);
+}
+
+.hud-pos-num {
+  font-size: 2.5rem;
+  color: #ffffff;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+}
+
+.hud-pos-ord {
+  font-size: 1rem;
+  color: var(--cyan);
+  margin-left: 2px;
+  transform: translateY(-0.55em);
+  letter-spacing: 0.04em;
+}
+
+.hud-pos-div {
+  font-size: 1.3rem;
+  color: rgba(255, 255, 255, 0.34);
+  margin: 0 3px 0 6px;
+}
+
+.hud-pos-total {
+  font-size: 1.4rem;
+  color: rgba(224, 234, 255, 0.72);
+  font-variant-numeric: tabular-nums;
+}
+
+.hud-pos-mode-title {
+  font-family: var(--font-display);
+  font-style: italic;
+  font-weight: 900;
+  font-size: 1.85rem;
+  line-height: 0.95;
+  letter-spacing: 0.06em;
+  color: #ffffff;
+  text-shadow: 0 2px 14px rgba(0, 0, 0, 0.88), 0 0 18px rgba(0, 240, 255, 0.3);
+}
+
+.hud-pos-sub {
+  margin-top: 3px;
+  font-family: var(--font-display);
+  font-size: 0.66rem;
+  font-weight: 700;
+  letter-spacing: 0.2em;
+  color: rgba(0, 240, 255, 0.9);
+  text-transform: uppercase;
+  text-shadow: 0 1px 8px rgba(0, 0, 0, 0.92);
+}
+
+/* Circular Glowing Minimap (Bottom-Left on Desktop, Top-Left on Mobile) */
 .hud-minimap-wrap {
+  position: absolute;
+  left: calc(20px + var(--safe-left));
+  bottom: calc(18px + var(--safe-bottom));
   width: 152px;
   height: 152px;
-  border-radius: 14px;
-  padding: 6px;
-  position: relative;
+  border-radius: 50%;
+  padding: 4px;
   overflow: hidden;
-  border: 1px solid rgba(0, 240, 255, 0.3);
+  background: radial-gradient(
+    circle,
+    rgba(6, 11, 22, 0.5) 58%,
+    rgba(0, 240, 255, 0.14) 100%
+  );
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  border: 1.5px solid rgba(0, 240, 255, 0.56);
+  box-shadow: 0 0 22px rgba(0, 240, 255, 0.24),
+    0 10px 28px rgba(0, 0, 0, 0.55),
+    inset 0 0 16px rgba(0, 240, 255, 0.16);
+}
+
+.hud-root.touch-active .hud-minimap-wrap {
+  bottom: calc(122px + var(--safe-bottom));
 }
 
 .hud-minimap-canvas {
   width: 100%;
   height: 100%;
   display: block;
-  border-radius: 10px;
+  border-radius: 50%;
 }
 
-/* Top Center Telemetry / Race Info */
+/* Top Center Minimal Race Time / Lap / Drift Combo Banner */
 .hud-center-stack {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
 }
 
 .hud-race-bar {
   display: flex;
   align-items: center;
   gap: 18px;
-  padding: 8px 20px;
-  border-radius: 12px;
-  border-top: 2px solid var(--cyan);
+  padding: 5px 18px;
+  border-radius: 999px;
+  background: rgba(6, 10, 20, 0.56);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-bottom: 1.5px solid rgba(0, 240, 255, 0.55);
+  box-shadow: 0 6px 22px rgba(0, 0, 0, 0.36);
 }
 
 .hud-stat-cell {
   display: flex;
   flex-direction: column;
   align-items: center;
-  line-height: 1.05;
+  line-height: 1.04;
 }
 
 .hud-stat-label {
-  font-size: 0.65rem;
-  letter-spacing: 0.14em;
-  color: var(--text-muted);
+  font-family: var(--font-display);
+  font-size: 0.58rem;
+  font-weight: 700;
+  letter-spacing: 0.18em;
+  color: rgba(164, 182, 214, 0.82);
   text-transform: uppercase;
 }
 
 .hud-stat-value {
   font-family: var(--font-display);
-  font-size: 1.35rem;
+  font-style: italic;
+  font-size: 1.18rem;
   font-weight: 800;
-  color: var(--text-main);
+  font-variant-numeric: tabular-nums;
+  color: #ffffff;
+  text-shadow: 0 1px 10px rgba(0, 0, 0, 0.75);
 }
 
 .hud-stat-value.accent {
@@ -232,37 +331,47 @@ body {
   color: var(--amber);
 }
 
-/* Drift Combo Banner */
+/* Minimal Drift Combo Banner */
 .hud-drift-banner {
-  padding: 8px 22px;
-  border-radius: 10px;
+  padding: 6px 20px;
+  border-radius: 6px;
+  background: rgba(10, 8, 22, 0.66);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
   border-left: 3px solid var(--magenta);
   border-right: 3px solid var(--magenta);
   text-align: center;
-  transition: transform 0.15s ease, opacity 0.15s ease;
-  box-shadow: 0 0 24px rgba(255, 42, 133, 0.35);
+  transition: transform 0.14s ease, opacity 0.14s ease;
+  box-shadow: 0 0 22px rgba(255, 42, 133, 0.32);
 }
 
 .hud-drift-banner.pop {
-  transform: scale(1.06);
+  transform: scale(1.05);
 }
 
 .hud-drift-score {
   font-family: var(--font-display);
-  font-size: 1.5rem;
-  font-weight: 800;
+  font-style: italic;
+  font-size: 1.42rem;
+  font-weight: 900;
+  font-variant-numeric: tabular-nums;
   color: #fff;
   text-shadow: 0 0 12px var(--magenta);
 }
 
 .hud-drift-mult {
+  font-family: var(--font-display);
+  font-style: italic;
+  font-weight: 900;
   color: var(--amber);
   margin-left: 8px;
 }
 
 .hud-drift-sub {
-  font-size: 0.72rem;
-  letter-spacing: 0.12em;
+  font-family: var(--font-display);
+  font-size: 0.66rem;
+  font-weight: 700;
+  letter-spacing: 0.14em;
   color: var(--cyan);
   text-transform: uppercase;
 }
@@ -274,6 +383,7 @@ body {
   left: 50%;
   transform: translate(-50%, -50%);
   font-family: var(--font-display);
+  font-style: italic;
   font-size: clamp(3.4rem, 9vw, 6.5rem);
   font-weight: 900;
   letter-spacing: 0.1em;
@@ -284,160 +394,299 @@ body {
 }
 
 .hud-speedtrap {
-  padding: 8px 20px;
-  border-radius: 10px;
-  border: 1px solid var(--amber);
-  background: rgba(20, 14, 6, 0.82);
+  padding: 6px 18px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 184, 0, 0.72);
+  background: rgba(18, 12, 5, 0.76);
   color: var(--amber);
   font-family: var(--font-display);
+  font-style: italic;
   font-weight: 800;
-  letter-spacing: 0.1em;
+  font-size: 0.9rem;
+  letter-spacing: 0.12em;
   text-transform: uppercase;
-  box-shadow: 0 0 22px rgba(255, 184, 0, 0.35);
+  box-shadow: 0 0 20px rgba(255, 184, 0, 0.3);
 }
 
-/* Top Right Icon Bar */
+/* Top Right Minimal Action Bar */
 .hud-top-actions {
   display: flex;
   justify-content: flex-end;
-  gap: 8px;
+  gap: 6px;
   pointer-events: auto;
 }
 
 .hud-icon-btn {
-  width: 38px;
-  height: 38px;
-  border-radius: 10px;
-  border: 1px solid var(--border-glass);
-  background: var(--bg-glass);
+  width: 34px;
+  height: 34px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(8, 12, 22, 0.56);
   backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
   color: var(--text-main);
-  font-size: 0.82rem;
+  font-family: var(--font-display);
+  font-size: 0.72rem;
   font-weight: 700;
+  letter-spacing: 0.05em;
   cursor: pointer;
   display: grid;
   place-items: center;
-  transition: border-color 0.15s ease, transform 0.12s ease;
+  transition: border-color 0.15s ease, transform 0.12s ease, box-shadow 0.15s ease;
 }
 
 .hud-icon-btn:hover {
   border-color: var(--cyan);
+  box-shadow: 0 0 12px rgba(0, 240, 255, 0.28);
 }
 
 .hud-icon-btn:active {
   transform: scale(0.92);
 }
 
-/* Bottom Row & Tachometer */
+/* Bottom Row & NFS Heat Circular Tachometer */
 .hud-bottom-row {
   display: flex;
   align-items: flex-end;
-  justify-content: space-between;
+  justify-content: flex-end;
   position: relative;
 }
 
 .hud-tach-wrap {
   margin-left: auto;
-  width: 224px;
-  height: 204px;
-  border-radius: 20px;
-  padding: 10px;
-  position: relative;
+  width: 204px;
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: center;
-  border-bottom: 2px solid var(--cyan);
+  gap: 2px;
+  position: relative;
+}
+
+.hud-root.touch-active .hud-tach-wrap {
+  margin: 0 auto;
+}
+
+.hud-tach-ring {
+  position: relative;
+  width: 186px;
+  height: 158px;
+  display: grid;
+  place-items: center;
+}
+
+.hud-tach-ring::before {
+  content: '';
+  position: absolute;
+  width: 168px;
+  height: 168px;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -44%);
+  border-radius: 50%;
+  background: radial-gradient(
+    circle,
+    rgba(6, 10, 20, 0.74) 0%,
+    rgba(6, 10, 20, 0.52) 62%,
+    rgba(6, 10, 20, 0) 100%
+  );
+  pointer-events: none;
 }
 
 .hud-tach-svg {
-  width: 196px;
-  height: 158px;
+  position: relative;
+  z-index: 1;
+  width: 186px;
+  height: 186px;
+  margin-top: 8px;
   overflow: visible;
 }
 
 .hud-tach-center {
   position: absolute;
-  top: 50%;
+  z-index: 2;
+  top: 55%;
   left: 50%;
-  transform: translate(-50%, -44%);
+  transform: translate(-50%, -46%);
   text-align: center;
   pointer-events: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
 }
 
 .hud-speed-val {
   font-family: var(--font-display);
-  font-size: 2.5rem;
+  font-style: italic;
+  font-size: 2.8rem;
   font-weight: 900;
-  line-height: 0.95;
-  color: #fff;
-  text-shadow: 0 0 14px rgba(0, 240, 255, 0.35);
+  line-height: 0.88;
+  font-variant-numeric: tabular-nums;
+  color: #ffffff;
+  text-shadow: 0 2px 16px rgba(0, 0, 0, 0.92), 0 0 18px rgba(0, 240, 255, 0.24);
 }
 
 .hud-speed-unit {
-  font-size: 0.65rem;
-  letter-spacing: 0.18em;
-  color: var(--text-muted);
+  margin-top: 2px;
+  font-family: var(--font-display);
+  font-size: 0.62rem;
+  font-weight: 700;
+  letter-spacing: 0.22em;
+  color: rgba(176, 194, 224, 0.8);
   text-transform: uppercase;
 }
 
-.hud-gear-pill {
+.hud-gear-row {
   margin-top: 4px;
-  display: inline-block;
-  padding: 2px 10px;
-  border-radius: 6px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.hud-gear-val {
+  display: inline-grid;
+  place-items: center;
+  min-width: 28px;
+  height: 23px;
+  padding: 0 7px;
+  border-radius: 4px;
+  transform: skewX(-12deg);
   background: rgba(0, 240, 255, 0.16);
-  border: 1px solid var(--cyan);
+  border: 1px solid rgba(0, 240, 255, 0.78);
   font-family: var(--font-display);
-  font-size: 0.95rem;
-  font-weight: 800;
+  font-style: italic;
+  font-size: 1.02rem;
+  font-weight: 900;
   color: var(--cyan);
+  text-shadow: 0 0 10px rgba(0, 240, 255, 0.65);
+  transition: color 0.1s ease, border-color 0.1s ease, background 0.1s ease;
 }
 
-.hud-bars-row {
-  width: 100%;
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 8px;
-  margin-top: 2px;
+.hud-tach-wrap.redline .hud-gear-val {
+  color: #ff2957;
+  border-color: #ff2957;
+  background: rgba(255, 20, 68, 0.24);
+  text-shadow: 0 0 12px rgba(255, 20, 68, 0.88);
 }
 
-.hud-mini-meter {
+.hud-tach-wrap.redline .hud-speed-val {
+  text-shadow: 0 2px 16px rgba(0, 0, 0, 0.92), 0 0 20px rgba(255, 20, 68, 0.45);
+}
+
+/* 5 Segmented Glowing Cyan NOS Bottles + Compact Boost PSI */
+.hud-nos-boost-panel {
+  position: relative;
+  z-index: 2;
+  width: 186px;
+  padding: 5px 10px 6px 10px;
+  border-radius: 10px;
+  background: rgba(6, 10, 20, 0.62);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  border: 1px solid rgba(255, 255, 255, 0.1);
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 5px;
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.42);
 }
 
-.hud-mini-meter-head {
+.hud-nos-row {
   display: flex;
-  justify-content: space-between;
-  font-size: 0.62rem;
-  letter-spacing: 0.1em;
-  color: var(--text-muted);
-  text-transform: uppercase;
+  align-items: center;
+  gap: 7px;
 }
 
-.hud-meter-track {
-  height: 6px;
+.hud-nos-label {
+  font-family: var(--font-display);
+  font-style: italic;
+  font-size: 0.64rem;
+  font-weight: 800;
+  letter-spacing: 0.14em;
+  color: var(--cyan);
+  width: 26px;
+  flex-shrink: 0;
+  text-shadow: 0 0 8px rgba(0, 240, 255, 0.45);
+}
+
+.hud-nos-bottles {
+  flex: 1;
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 4px;
+}
+
+.hud-nos-bottle {
+  height: 10px;
+  border-radius: 2px;
+  transform: skewX(-18deg);
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(0, 240, 255, 0.26);
+  overflow: hidden;
+  transition: border-color 0.12s ease, box-shadow 0.12s ease;
+}
+
+.hud-nos-bottle.full {
+  border-color: rgba(0, 240, 255, 0.85);
+  box-shadow: 0 0 8px rgba(0, 240, 255, 0.42);
+}
+
+.hud-nos-fill {
+  height: 100%;
+  width: 0%;
+  background: linear-gradient(90deg, #0095ff 0%, #00f0ff 70%, #c6feff 100%);
+  box-shadow: 0 0 10px rgba(0, 240, 255, 0.85);
+  transition: width 0.04s linear;
+}
+
+.hud-nos-row.active .hud-nos-label {
+  color: #ffffff;
+  text-shadow: 0 0 12px var(--cyan);
+}
+
+.hud-nos-row.active .hud-nos-bottle:not(.empty) {
+  border-color: #ffffff;
+  box-shadow: 0 0 14px rgba(0, 240, 255, 0.95);
+}
+
+.hud-boost-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.hud-boost-label {
+  font-family: var(--font-display);
+  font-size: 0.58rem;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  color: var(--text-muted);
+  width: 26px;
+  flex-shrink: 0;
+}
+
+.hud-boost-track {
+  flex: 1;
+  height: 4px;
   border-radius: 999px;
   background: rgba(255, 255, 255, 0.1);
   overflow: hidden;
 }
 
-.hud-meter-fill {
+.hud-boost-fill {
   height: 100%;
   width: 0%;
   border-radius: 999px;
+  background: linear-gradient(90deg, var(--amber), var(--magenta));
   transition: width 0.05s linear;
 }
 
-.hud-meter-fill.nos {
-  background: linear-gradient(90deg, #0095ff, var(--cyan));
-  box-shadow: 0 0 10px var(--cyan);
-}
-
-.hud-meter-fill.turbo {
-  background: linear-gradient(90deg, var(--amber), var(--magenta));
+.hud-boost-val {
+  font-family: var(--font-display);
+  font-size: 0.66rem;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  color: #e2eaf8;
+  min-width: 26px;
+  text-align: right;
 }
 
 /* ===========================
@@ -1120,73 +1369,204 @@ body {
 /* ===========================
    MOBILE LANDSCAPE (844x390, 915x412)
    =========================== */
-@media (max-height: 500px), (max-width: 960px) {
+@media (max-height: 520px), (max-width: 960px) {
   .hud-root {
     padding: calc(8px + var(--safe-top)) calc(10px + var(--safe-right))
       calc(8px + var(--safe-bottom)) calc(10px + var(--safe-left));
   }
 
   .hud-top-row {
-    grid-template-columns: 112px 1fr 112px;
-    gap: 8px;
+    grid-template-columns: minmax(168px, 210px) 1fr minmax(134px, 160px);
+    gap: 6px;
   }
 
-  .hud-minimap-wrap {
-    width: 98px;
-    height: 98px;
-    padding: 4px;
+  /* Move circular minimap to Top-Left above touch steering buttons */
+  .hud-minimap-wrap,
+  .hud-root.touch-active .hud-minimap-wrap {
+    top: calc(8px + var(--safe-top));
+    bottom: auto;
+    left: calc(10px + var(--safe-left));
+    width: 84px;
+    height: 84px;
+    padding: 3px;
   }
 
-  .hud-race-bar {
-    padding: 5px 12px;
-    gap: 12px;
+  .hud-pos-cluster {
+    margin-left: 92px;
+    padding-left: 7px;
+    padding-right: 6px;
   }
 
-  .hud-stat-value {
-    font-size: 1.05rem;
-  }
-
-  .hud-tach-wrap {
-    width: 146px;
-    height: 132px;
-    padding: 6px;
-    margin: 0 auto 4px auto;
-  }
-
-  .hud-tach-svg {
-    width: 126px;
-    height: 100px;
-  }
-
-  .hud-speed-val {
+  .hud-pos-num {
     font-size: 1.65rem;
   }
 
-  .hud-mini-meter-head {
-    white-space: nowrap;
-    font-size: 0.56rem;
-    gap: 4px;
+  .hud-pos-ord {
+    font-size: 0.72rem;
   }
 
-  .touch-btn {
-    width: 56px;
-    height: 56px;
+  .hud-pos-div,
+  .hud-pos-total {
+    font-size: 0.98rem;
+  }
+
+  .hud-pos-mode-title {
+    font-size: 1.25rem;
+  }
+
+  .hud-pos-sub {
+    font-size: 0.54rem;
+    letter-spacing: 0.14em;
+    margin-top: 2px;
+  }
+
+  .hud-race-bar {
+    padding: 4px 12px;
+    gap: 12px;
+  }
+
+  .hud-stat-label {
+    font-size: 0.5rem;
+  }
+
+  .hud-stat-value {
+    font-size: 0.94rem;
+  }
+
+  .hud-drift-banner {
+    padding: 4px 14px;
+  }
+
+  .hud-drift-score {
+    font-size: 1.12rem;
+  }
+
+  .hud-drift-sub {
+    font-size: 0.56rem;
+  }
+
+  .hud-icon-btn {
+    width: 30px;
+    height: 30px;
+    font-size: 0.64rem;
+  }
+
+  /* Center compact NFS Heat tachometer cleanly between left steering & right pedals */
+  .hud-tach-wrap {
+    width: 136px;
+    margin: 0 auto 2px auto;
+    gap: 2px;
+  }
+
+  .hud-tach-ring {
+    width: 118px;
+    height: 98px;
+  }
+
+  .hud-tach-ring::before {
+    width: 106px;
+    height: 106px;
+  }
+
+  .hud-tach-svg {
+    width: 118px;
+    height: 118px;
+    margin-top: 4px;
+  }
+
+  .hud-speed-val {
+    font-size: 1.72rem;
+  }
+
+  .hud-speed-unit {
+    font-size: 0.5rem;
+    letter-spacing: 0.16em;
+  }
+
+  .hud-gear-row {
+    margin-top: 2px;
+  }
+
+  .hud-gear-val {
+    min-width: 22px;
+    height: 18px;
+    padding: 0 5px;
     font-size: 0.78rem;
   }
 
+  .hud-nos-boost-panel {
+    width: 134px;
+    padding: 3px 6px 4px 6px;
+    gap: 3px;
+    border-radius: 8px;
+  }
+
+  .hud-nos-row,
+  .hud-boost-row {
+    gap: 5px;
+  }
+
+  .hud-nos-label,
+  .hud-boost-label {
+    font-size: 0.5rem;
+    width: 20px;
+  }
+
+  .hud-nos-bottles {
+    gap: 3px;
+  }
+
+  .hud-nos-bottle {
+    height: 7px;
+  }
+
+  .hud-boost-val {
+    font-size: 0.56rem;
+    min-width: 22px;
+  }
+
+  .touch-layer {
+    padding: calc(8px + var(--safe-top)) calc(10px + var(--safe-right))
+      calc(10px + var(--safe-bottom)) calc(10px + var(--safe-left));
+  }
+
+  .touch-cluster {
+    gap: 7px;
+  }
+
+  .touch-btn {
+    width: 54px;
+    height: 54px;
+    font-size: 0.76rem;
+    border-radius: 13px;
+  }
+
   .touch-btn.pedal-gas {
-    width: 60px;
-    height: 76px;
+    width: 58px;
+    height: 74px;
   }
 
   .touch-btn.pedal-brake {
-    width: 54px;
-    height: 64px;
+    width: 52px;
+    height: 62px;
+  }
+
+  .touch-btn.btn-nos,
+  .touch-btn.btn-hb {
+    width: 48px;
+    height: 48px;
+    font-size: 0.7rem;
+  }
+
+  .touch-btn.shift-pad {
+    width: 42px;
+    height: 38px;
+    font-size: 0.72rem;
   }
 
   .touch-wheel {
-    width: 108px;
-    height: 108px;
+    width: 104px;
+    height: 104px;
   }
 
   .menu-root {

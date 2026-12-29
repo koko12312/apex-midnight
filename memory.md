@@ -72,3 +72,23 @@
   - Fixed `root.updateMatrixWorld(true)` before `spinGroup.attach(n)` in `GLBCarLoader.ts` (eliminates wheel orbiting on all GLBs) and fitted rear brake-light glow bars snugly inside fenders.
   - Verified live in Chrome: 0 JS/WebGL/404 errors, Watanabe 8-spoke wheels + red calipers + paint isolation + hinged Miata pop-up headlights folding flush into hood, all 6 cars facing forward cleanly, real Downtown Miami satellite aerial ground + photographic skyscraper facades.
   - Game Dev Expert Review scored **8.6 / 10** (Real-Car Fidelity 8.8, Physics 8.6, World & Photorealism 8.7, Sound/UI 8.4, Stability/Perf 8.3).
+
+- **v1.2.0.5 Signed Updatable APK Release (Done):**
+  - Published `ApexMidnight-v1.2.0.5.apk` (30.91 MB) to `https://github.com/koko12312/apex-midnight/releases/tag/v1.2.0.5` (signed with the same permanent keystore, updates cleanly over `v1.1.0.4` and `v1.0.0.3`).
+
+## v2.0.0 Overhaul (NFS Heat Coastal Night Atmosphere, Custom Wet-Road GLSL Shader, Car Grounding, Low Hero Cam & Minimalist HUD)
+- **World & Wet-Road Shaders (Done):**
+  - Replaced Tron neon wall tubes with real 3D concrete curbs, Poly Haven brick sidewalks, viaduct Jersey barriers with amber reflectors, MUTCD yellow/black hairpin chevron signs, holographic cyan/magenta race gates, gooseneck streetlamps with GPU-billboarded halos, blinking FAA tower beacons, and animated Biscayne Bay water blending with the 25-tile real Miami satellite aerial ground.
+  - Added custom GLSL NFS Heat Teal-Emerald Coastal Night Sky Dome (drifting FBM night clouds + warm Miami horizon glow + stars) and custom GLSL wet-asphalt Fresnel puddle + animated rain ripple + live crimson taillight & exhaust flame reflection shader.
+- **Car Grounding, Camera, Lighting & VFX (Done):**
+  - Added dark grounded contact AO shadows & wet-road crimson taillight reflection pools to all `.glb` cars, native GLB taillight emissive binding, duplicate brake disc skip, dual-layer fiery exhaust flames, high-speed taillight light-trail ribbons + backfire ember sparks, low planted NFS Heat chase cam (`height: 1.44, dist: 4.65`), and 2 leapfrogging dynamic streetlamp `PointLight`s in `GameEngine.ts`.
+  - Upgraded `VehiclePhysics.ts` with physical rear-wheel lock under handbrake and driven-wheel burnout wheelspin.
+  - Fixed all 3 GPU disposal leaks (`pmrem`, `composer`/`bloomPass`, `cityHandle.dispose()`).
+- **Minimalist HUD & Starter Trio (Done):**
+  - Upgraded to NFS Heat-style HUD (circular bottom-left minimap, open circular tach + 5 segmented glowing cyan NOS bottles, clean top-left position) and unlocked `nissan_s15` (default, 46k verts), `ferrari_458` (337k verts), and `miata_na8` as starter rides (`apex_midnight_save_v2`).
+
+- **v2.0.0 Chrome QA, Expert Review (8.9 / 10) & Final Polish (Done):**
+  - Fixed `WHEEL_NAME_REGEX` word boundaries in `GLBCarLoader.ts` (eliminates trim/mirror attachment bug on Ferrari 458 and all 9 GLBs) and centered Ferrari 458 NOS flames on its triple center exhaust.
+  - Game Dev Expert Review scored **8.9 / 10** (World & Photorealism **9.4**, Real-Car Fidelity **9.1**, Physics **8.9**, Stability/Perf **8.8**, Sound/UI **7.6** pre-hotfix).
+  - Applied all 4 Expert Review hotfixes before release: NOS 5-bottle `/100` progressive drain, Reverse `R` gear display, per-car factory `idleRpm`/`redlineRpm` tachometer scaling, and stable even/odd streetlamp PointLight assignment (no gold↔cyan swap pop).
+  - Switched `.github/workflows/build-apk.yml` release step to official `gh release create` for fast reliable APK publishing.

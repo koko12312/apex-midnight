@@ -111,16 +111,20 @@ jobs:
           path: ApexMidnight-v${{ steps.ver.outputs.version_name }}.apk
 
       - name: Publish GitHub Release
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ steps.ver.outputs.tag_name }}
-          name: Apex Midnight ${{ steps.ver.outputs.tag_name }}
-          generate_release_notes: true
-          make_latest: true
-          body: |
-            **Apex Midnight ${{ steps.ver.outputs.tag_name }}** (`versionCode ${{ steps.ver.outputs.version_code }}`)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          TAG="${{ steps.ver.outputs.tag_name }}"
+          VER="${{ steps.ver.outputs.version_name }}"
+          CODE="${{ steps.ver.outputs.version_code }}"
+          APK="ApexMidnight-v${VER}.apk"
+          NOTES="**Apex Midnight ${TAG}** (\`versionCode ${CODE}\`)
 
-            - Signed with the permanent Apex Midnight release key — installs directly over previous versions with **no package conflicts**.
-            - Download `ApexMidnight-v${{ steps.ver.outputs.version_name }}.apk` below and install on Android 9+ (ARM64 / Dimensity / Snapdragon).
-          files: |
-            ApexMidnight-v${{ steps.ver.outputs.version_name }}.apk
+          - Signed with the permanent Apex Midnight release key — installs directly over previous versions with **no package conflicts**.
+          - Download \`${APK}\` below and install on Android 9+ (ARM64 / Dimensity / Snapdragon)."
+          gh release create "${TAG}" "${APK}" \
+            --title "Apex Midnight ${TAG}" \
+            --notes "${NOTES}" \
+            --generate-notes \
+            --latest

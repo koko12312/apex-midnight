@@ -32,7 +32,11 @@ import {
 } from '../vehicles/CarMeshBuilder';
 import { loadCustomGLBCar } from '../vehicles/GLBCarLoader';
 import { GarageFocus, GarageScene } from '../vehicles/GarageScene';
-import { OSMCityBuilder, OSMMapData } from '../world/OSMCityBuilder';
+import {
+  CityUpdateHandle,
+  OSMCityBuilder,
+  OSMMapData
+} from '../world/OSMCityBuilder';
 import { RealCityTextures, createRealCityTextures } from '../world/RealTextures';
 import { SpeedTrap, Track } from '../world/Track';
 import { ChaseCamera } from './ChaseCamera';
@@ -81,9 +85,13 @@ export class GameEngine {
   private raceScene: THREE.Scene | null = null;
   private raceCamera: THREE.PerspectiveCamera | null = null;
   private cityGroup: THREE.Group | null = null;
+  private cityHandle: CityUpdateHandle | null = null;
   private cityQuality: QualityLevel | null = null;
   private effects: EffectsManager | null = null;
   private dirLight: THREE.DirectionalLight | null = null;
+  private warmLampLight: THREE.PointLight | null = null;
+  private coolLampLight: THREE.PointLight | null = null;
+  private worldClock = 0;
 
   private composer: EffectComposer | null = null;
   private renderPass: RenderPass | null = null;
@@ -338,7 +346,12 @@ export class GameEngine {
   private ensureComposer(scene: THREE.Scene, camera: THREE.Camera): void {
     const quality = this.saveManager.getSettings().quality;
     if (quality === 'low') {
-      this.composer = null;
+      if (this.composer) {
+        this.composer.dispose();
+        this.bloomPass?.dispose();
+        this.composer = null;
+        this.bloomPass = null;
+      }
       return;
     }
 
@@ -351,13 +364,15 @@ export class GameEngine {
       this.composerCamera !== camera
     ) {
       try {
+        this.composer?.dispose();
+        this.bloomPass?.dispose();
         this.composer = new EffectComposer(this.renderer);
         this.renderPass = new RenderPass(scene, camera);
         this.bloomPass = new UnrealBloomPass(
           new THREE.Vector2(w, h),
-          quality === 'high' ? 0.3 : 0.2,
-          0.35,
-          1.05
+          quality === 'high' ? 0.34 : 0.24,
+          0.38,
+          1.0
         );
         const outputPass = new OutputPass();
         this.composer.addPass(this.renderPass);
@@ -369,7 +384,7 @@ export class GameEngine {
         this.composer = null;
       }
     } else if (this.bloomPass) {
-      this.bloomPass.strength = quality === 'high' ? 0.3 : 0.2;
+      this.bloomPass.strength = quality === 'high' ? 0.34 : 0.24;
     }
   }
 
@@ -391,6 +406,13 @@ export class GameEngine {
     const rgbe = new RGBELoader();
     const pmrem = new THREE.PMREMGenerator(this.renderer);
     pmrem.compileEquirectangularShader();
+    let remaining = 2;
+    const doneOne = (): void => {
+      remaining -= 1;
+      if (remaining <= 0) {
+        pmrem.dispose();
+      }
+    };
 
     rgbe.load(
       './assets/hdri/golden_bay_1k.hdr',
@@ -399,10 +421,11 @@ export class GameEngine {
         this.garageEnvRT = pmrem.fromEquirectangular(tex);
         tex.dispose();
         this.garageScene.setEnvironment(this.garageEnvRT.texture);
+        doneOne();
       },
       undefined,
       () => {
-        // Fallback RoomEnvironment already active
+        doneOne();
       }
     );
 
@@ -414,14 +437,12 @@ export class GameEngine {
         tex.dispose();
         if (this.raceScene) {
           this.raceScene.environment = this.cityEnvRT.texture;
-          this.raceScene.background = this.cityEnvRT.texture;
-          this.raceScene.backgroundBlurriness = 0.08;
-          this.raceScene.backgroundIntensity = 0.72;
         }
+        doneOne();
       },
       undefined,
       () => {
-        // Fallback environment already active
+        doneOne();
       }
     );
   }
@@ -507,26 +528,22 @@ export class GameEngine {
     }
     if (!this.raceScene) {
       this.raceScene = new THREE.Scene();
-      if (this.cityEnvRT) {
-        this.raceScene.background = this.cityEnvRT.texture;
-        this.raceScene.backgroundBlurriness = 0.08;
-        this.raceScene.backgroundIntensity = 0.72;
-        this.raceScene.environment = this.cityEnvRT.texture;
-      } else {
-        this.raceScene.background = new THREE.Color('#050814');
-        this.raceScene.environment = this.envRT.texture;
-      }
-      this.raceScene.fog = new THREE.FogExp2('#070b1a', 0.0018);
+      // Keep background null so the custom GLSL NFS Heat Teal-Slate Coastal Night Sky Dome renders cleanly
+      this.raceScene.background = null;
+      this.raceScene.environment = this.cityEnvRT
+        ? this.cityEnvRT.texture
+        : this.envRT.texture;
+      this.raceScene.fog = new THREE.FogExp2('#0d2027', 0.00145);
 
       const aspect =
         (this.canvas.clientWidth || window.innerWidth) /
         Math.max(1, this.canvas.clientHeight || window.innerHeight);
-      this.raceCamera = new THREE.PerspectiveCamera(60, aspect, 0.25, 1400);
+      this.raceCamera = new THREE.PerspectiveCamera(62, aspect, 0.25, 1600);
 
-      const hemi = new THREE.HemisphereLight('#35589e', '#0c101b', 0.78);
+      const hemi = new THREE.HemisphereLight('#2a5c6c', '#0b1218', 0.75);
       this.raceScene.add(hemi);
 
-      const dir = new THREE.DirectionalLight('#8eb6ff', 1.2);
+      const dir = new THREE.DirectionalLight('#7cb6d8', 1.15);
       dir.position.set(140, 220, 120);
       dir.castShadow = true;
       dir.shadow.camera.near = 20;
@@ -543,6 +560,11 @@ export class GameEngine {
       this.raceScene.add(dir.target);
       this.dirLight = dir;
 
+      // 2 Leapfrogging Dynamic Streetlamp PointLights (zero mobile GPU bloat, sweeps real highlights across car paint!)
+      this.warmLampLight = new THREE.PointLight('#ffbe70', 22, 36, 1.65);
+      this.coolLampLight = new THREE.PointLight('#6ce8ff', 12, 32, 1.65);
+      this.raceScene.add(this.warmLampLight, this.coolLampLight);
+
       this.effects = new EffectsManager(this.raceScene, this.ensureTextures());
       this.rebuildCity(q);
     } else if (this.cityQuality !== this.saveManager.getSettings().quality) {
@@ -554,11 +576,9 @@ export class GameEngine {
     if (!this.raceScene || !this.track || !this.textures) return;
     if (this.cityGroup) {
       this.raceScene.remove(this.cityGroup);
-      this.cityGroup.traverse((obj) => {
-        if ((obj as THREE.Mesh).geometry) {
-          (obj as THREE.Mesh).geometry.dispose();
-        }
-      });
+      this.cityHandle?.dispose();
+      this.cityHandle = null;
+      this.cityGroup = null;
     }
     const builder = new OSMCityBuilder();
     this.cityGroup = builder.build(
@@ -567,8 +587,48 @@ export class GameEngine {
       quality,
       this.osmData
     );
+    this.cityHandle =
+      (this.cityGroup.userData.cityHandle as CityUpdateHandle | undefined) ?? null;
     this.raceScene.add(this.cityGroup);
     this.cityQuality = quality;
+  }
+
+  private updateLeapfrogStreetlamps(px: number, pz: number): void {
+    if (!this.cityHandle || !this.warmLampLight || !this.coolLampLight) return;
+    const lamps = this.cityHandle.getLampPositions();
+    if (lamps.length === 0) return;
+
+    // Assign warmLampLight strictly to nearest even-index lamp & coolLampLight to nearest odd-index lamp
+    // so light colors never swap abruptly at midpoint crossings!
+    let evenIdx = -1;
+    let evenD2 = Infinity;
+    let oddIdx = -1;
+    let oddD2 = Infinity;
+
+    for (let i = 0; i < lamps.length; i++) {
+      const l = lamps[i];
+      const dx = l.x - px;
+      const dz = l.z - pz;
+      const d2 = dx * dx + dz * dz;
+      if ((i & 1) === 0) {
+        if (d2 < evenD2) {
+          evenD2 = d2;
+          evenIdx = i;
+        }
+      } else if (d2 < oddD2) {
+        oddD2 = d2;
+        oddIdx = i;
+      }
+    }
+
+    if (evenIdx >= 0) {
+      const l1 = lamps[evenIdx];
+      this.warmLampLight.position.set(l1.x, l1.y - 0.3, l1.z);
+    }
+    if (oddIdx >= 0) {
+      const l2 = lamps[oddIdx];
+      this.coolLampLight.position.set(l2.x, l2.y - 0.3, l2.z);
+    }
   }
 
   private clearRaceCars(): void {
@@ -1013,6 +1073,11 @@ export class GameEngine {
     }
 
     const st = this.playerPhysics.getState();
+    this.worldClock += dt;
+    this.cityHandle?.update(dt, this.worldClock, st);
+    this.updateLeapfrogStreetlamps(st.x, st.z);
+
+    const activeSpec = getCarSpec(this.saveManager.getSelectedCarId());
     const hudData: RaceHudData = {
       mode: this.activeMode,
       position: this.activeMode === 'race' ? this.computePosition() : 1,
@@ -1030,7 +1095,9 @@ export class GameEngine {
         const s = a.physics.getState();
         return { x: s.x, z: s.z };
       }),
-      playerPos: { x: st.x, z: st.z, yaw: st.yaw }
+      playerPos: { x: st.x, z: st.z, yaw: st.yaw },
+      idleRpm: activeSpec.idleRpm,
+      redlineRpm: activeSpec.redlineRpm
     };
 
     if (this.phase === 'countdown' || this.phase === 'racing') {
@@ -1069,10 +1136,12 @@ export class GameEngine {
     this.clearRaceCars();
     this.garageCarRig?.dispose();
     this.garageScene.dispose();
+    this.cityHandle?.dispose();
     this.effects?.dispose();
     this.textures?.dispose();
     this.garageEnvRT?.dispose();
     this.cityEnvRT?.dispose();
+    this.bloomPass?.dispose();
     this.composer?.dispose();
     this.envRT.dispose();
     this.renderer.dispose();

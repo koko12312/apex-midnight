@@ -14,7 +14,10 @@ import {
   SaveData
 } from '../types/game';
 
-const STORAGE_KEY = 'apex_midnight_save_v1';
+const STORAGE_KEY = 'apex_midnight_save_v2';
+const STARTER_CAR_IDS = ['nissan_s15', 'ferrari_458', 'miata_na8'] as const;
+const DEFAULT_SELECTED_CAR_ID = 'nissan_s15';
+const STARTING_CREDITS = 25000;
 
 export function createDefaultSettings(): GameSettings {
   return {
@@ -40,14 +43,24 @@ export class SaveManager {
   }
 
   private createInitialData(): SaveData {
-    const starter = CAR_ROSTER[0];
+    const upgrades: Record<string, CarUpgrades> = {};
+    const visuals: Record<string, CarVisuals> = {};
+    const tuning: Record<string, CarTuning> = {};
+
+    for (const id of STARTER_CAR_IDS) {
+      const spec = getCarSpec(id);
+      upgrades[id] = createDefaultUpgrades();
+      visuals[id] = createDefaultVisuals(spec);
+      tuning[id] = createDefaultTuning();
+    }
+
     return {
-      credits: 15000,
-      ownedCarIds: [starter.id],
-      selectedCarId: starter.id,
-      upgrades: { [starter.id]: createDefaultUpgrades() },
-      visuals: { [starter.id]: createDefaultVisuals(starter) },
-      tuning: { [starter.id]: createDefaultTuning() },
+      credits: STARTING_CREDITS,
+      ownedCarIds: [...STARTER_CAR_IDS],
+      selectedCarId: DEFAULT_SELECTED_CAR_ID,
+      upgrades,
+      visuals,
+      tuning,
       bestLapMs: null,
       bestDriftScore: 0,
       racesWon: 0,
@@ -65,13 +78,22 @@ export class SaveManager {
       const migratedOwned = (
         Array.isArray(parsed.ownedCarIds) ? parsed.ownedCarIds : []
       ).filter((id) => validRosterIds.has(id));
+      for (const starterId of STARTER_CAR_IDS) {
+        if (validRosterIds.has(starterId) && !migratedOwned.includes(starterId)) {
+          migratedOwned.push(starterId);
+        }
+      }
       if (migratedOwned.length === 0) {
-        migratedOwned.push(CAR_ROSTER[0].id);
+        migratedOwned.push(DEFAULT_SELECTED_CAR_ID);
       }
       const migratedSelected =
-        parsed.selectedCarId && validRosterIds.has(parsed.selectedCarId) && migratedOwned.includes(parsed.selectedCarId)
+        parsed.selectedCarId &&
+        validRosterIds.has(parsed.selectedCarId) &&
+        migratedOwned.includes(parsed.selectedCarId)
           ? parsed.selectedCarId
-          : migratedOwned[0];
+          : migratedOwned.includes(DEFAULT_SELECTED_CAR_ID)
+            ? DEFAULT_SELECTED_CAR_ID
+            : migratedOwned[0];
 
       const merged: SaveData = {
         ...fallback,
