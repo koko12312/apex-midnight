@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { QualityLevel, TrackSample, VehicleState } from '../types/game';
 import { RealCityTextures } from './RealTextures';
+import { buildMiamiStreetscape } from './StreetscapeBuilder';
 import { Track } from './Track';
 
 export interface OSMBuilding {
@@ -239,6 +240,10 @@ export class OSMCityBuilder {
     root.add(this.buildTrafficSignals(track, res));
     root.add(this.buildMiamiPalms(track, quality, res));
 
+    // 11. Miami Streetscape (Gas Stations, Storefronts, Neon Signs, Props)
+    const streetscape = buildMiamiStreetscape(track, textures, quality);
+    root.add(streetscape.group);
+
     // Pre-allocated scratch values for zero-GC hot loop updates
     let smoothedBrakeGlow = 0.42;
     let smoothedFlameGlow = 0.0;
@@ -293,6 +298,7 @@ export class OSMCityBuilder {
         return lampPositions;
       },
       dispose(): void {
+        streetscape.dispose();
         for (let i = 0; i < res.geometries.length; i++) {
           res.geometries[i].dispose();
         }
@@ -375,50 +381,50 @@ export class OSMCityBuilder {
             vec3 dir = normalize(vWorldDir);
             float h = clamp(dir.y, 0.0, 1.0);
 
-            // NFS Heat coastal night gradient: midnight zenith -> teal-slate -> misty coastal horizon
-            vec3 zenithCol = vec3(0.012, 0.039, 0.055);     // #030a0e
-            vec3 midTealCol = vec3(0.047, 0.133, 0.165);    // #0c222a
-            vec3 horizonCol = vec3(0.078, 0.188, 0.220);    // #143038
+            // Dark moody NFS Heat coastal midnight sky: near-black zenith -> charcoal-teal -> subtle misty horizon
+            vec3 zenithCol = vec3(0.008, 0.014, 0.022);
+            vec3 midTealCol = vec3(0.020, 0.042, 0.052);
+            vec3 horizonCol = vec3(0.036, 0.068, 0.080);
 
             vec3 col = mix(horizonCol, midTealCol, smoothstep(0.0, 0.28, h));
             col = mix(col, zenithCol, smoothstep(0.18, 0.78, h));
 
-            // Directional Miami urban sodium haze toward west/downtown (-X / +Z)
+            // Restrained Miami urban sodium glow toward west/downtown (-X / +Z)
             vec2 horizDir = normalize(dir.xz + vec2(1e-5));
             float cityDir = clamp(dot(horizDir, normalize(vec2(-0.78, 0.45))) * 0.5 + 0.5, 0.0, 1.0);
-            float horizonBand = exp(-h * 6.5);
-            vec3 urbanSodium = vec3(0.17, 0.125, 0.082) * pow(cityDir, 1.8) * horizonBand * 0.85;
-            vec3 bayEmerald = vec3(0.045, 0.175, 0.195) * (1.0 - cityDir * 0.6) * horizonBand * 0.65;
+            float horizonBand = exp(-h * 7.2);
+            vec3 urbanSodium = vec3(0.072, 0.048, 0.030) * pow(cityDir, 1.9) * horizonBand * 0.55;
+            vec3 bayEmerald = vec3(0.014, 0.046, 0.054) * (1.0 - cityDir * 0.6) * horizonBand * 0.38;
             col += urbanSodium + bayEmerald;
 
-            // Perspective-projected drifting coastal clouds lit softly from below by Miami haze
+            // Subtle dark silver-teal coastal clouds gently under-lit by Miami city glow (max ~0.08-0.14 lum)
             float cloudAlpha = 0.0;
             if (dir.y > 0.01) {
               vec2 cloudUv = dir.xz / (dir.y + 0.18);
               vec2 drift = vec2(uTime * 0.0085, -uTime * 0.0042);
               float n1 = fbm(cloudUv * 0.72 + drift);
               float n2 = fbm(cloudUv * 1.65 - drift * 1.35 + vec2(n1 * 0.8));
-              float cloud = smoothstep(0.42, 0.78, n1 * 0.68 + n2 * 0.36);
+              float cloud = smoothstep(0.44, 0.78, n1 * 0.68 + n2 * 0.36);
               float horizonFade = smoothstep(0.01, 0.16, dir.y) * smoothstep(0.95, 0.22, dir.y);
               cloudAlpha = cloud * horizonFade;
 
-              vec3 cloudDark = vec3(0.047, 0.133, 0.165);   // #0c222a
-              vec3 cloudLit = vec3(0.086, 0.212, 0.251);    // #163640
+              vec3 cloudDark = vec3(0.016, 0.030, 0.038);
+              vec3 cloudLit = vec3(0.048, 0.078, 0.092);
               vec3 underGlow = mix(
-                vec3(0.10, 0.24, 0.28),
-                vec3(0.24, 0.19, 0.14),
+                vec3(0.028, 0.056, 0.068),
+                vec3(0.076, 0.056, 0.038),
                 pow(cityDir, 1.6) * 0.55
               );
-              float belly = smoothstep(0.35, 0.85, n2);
-              vec3 cloudCol = mix(cloudDark, cloudLit, belly) + underGlow * (1.0 - dir.y) * 0.52;
-              col = mix(col, cloudCol, cloudAlpha * 0.82);
+              float belly = smoothstep(0.38, 0.86, n2);
+              vec3 cloudCol = mix(cloudDark, cloudLit, belly) + underGlow * (1.0 - dir.y) * 0.36;
+              col = mix(col, cloudCol, cloudAlpha * 0.78);
             }
 
-            // Soft veiled coastal moon glow in upper ESE sky
+            // Small, crisp coastal moon with subtle tight halo
             vec3 moonDir = normalize(vec3(0.55, 0.44, -0.71));
             float moonDot = max(dot(dir, moonDir), 0.0);
-            col += vec3(0.16, 0.34, 0.38) * pow(moonDot, 16.0) * 0.32 * (1.0 - cloudAlpha * 0.55);
-            col += vec3(0.75, 0.92, 0.96) * smoothstep(0.9994, 0.99985, moonDot) * (1.0 - cloudAlpha * 0.85);
+            col += vec3(0.065, 0.11, 0.13) * pow(moonDot, 52.0) * 0.24 * (1.0 - cloudAlpha * 0.65);
+            col += vec3(0.68, 0.78, 0.84) * smoothstep(0.99972, 0.99992, moonDot) * (1.0 - cloudAlpha * 0.85);
 
             // Sharp stars near zenith (masked by clouds & horizon mist)
             if (dir.y > 0.16) {
@@ -431,13 +437,13 @@ export class OSMCityBuilder {
                 float twinkle = 0.65 + 0.35 * sin(uTime * (2.2 + starRand * 6.0) + starRand * 90.0);
                 float starVis = smoothstep(0.16, 0.48, dir.y) * (1.0 - cloudAlpha * 0.92);
                 vec3 starTint = mix(vec3(0.72, 0.90, 1.0), vec3(1.0, 0.94, 0.84), fract(starRand * 37.0));
-                col += starTint * core * twinkle * starVis * 0.95;
+                col += starTint * core * twinkle * starVis * 0.85;
               }
             }
 
-            // Below horizon subtle teal-dark marine floor
+            // Below horizon subtle dark marine floor
             if (dir.y < 0.0) {
-              col = mix(horizonCol, vec3(0.015, 0.055, 0.072), smoothstep(0.0, -0.25, dir.y));
+              col = mix(horizonCol, vec3(0.008, 0.016, 0.022), smoothstep(0.0, -0.25, dir.y));
             }
 
             gl_FragColor = vec4(col, 1.0);
@@ -592,13 +598,13 @@ export class OSMCityBuilder {
             float NdotV = clamp(dot(N, V), 0.0, 1.0);
             float fresnel = 0.04 + 0.96 * pow(1.0 - NdotV, 4.2);
 
-            // Deep NFS Heat dark-teal Biscayne Bay body & coastal night sky reflection
-            vec3 deepTeal = vec3(0.016, 0.072, 0.095);
-            vec3 shallowTeal = vec3(0.036, 0.145, 0.175);
-            vec3 skyRefl = vec3(0.078, 0.215, 0.255);
+            // Deep dark coastal Biscayne Bay body & moody night sky reflection
+            vec3 deepTeal = vec3(0.008, 0.032, 0.044);
+            vec3 shallowTeal = vec3(0.018, 0.064, 0.078);
+            vec3 skyRefl = vec3(0.032, 0.064, 0.078);
 
             vec3 col = mix(deepTeal, shallowTeal, clamp(hC * 0.45 + 0.45, 0.0, 1.0));
-            col = mix(col, skyRefl, fresnel * 0.85);
+            col = mix(col, skyRefl, fresnel * 0.78);
 
             // Shimmering skyline & marina light streaks dancing across wave crests
             vec3 R = reflect(-V, N);
@@ -607,14 +613,14 @@ export class OSMCityBuilder {
             float glint2 = pow(clamp(dot(N, normalize(vec3(0.45, 0.62, -0.55))), 0.0, 1.0), 30.0);
 
             float shoreProximity = smoothstep(950.0, 260.0, xz.x);
-            vec3 warmSkylineGlint = vec3(0.95, 0.68, 0.34) * glint * (0.28 + 0.42 * shimmerBand) * shoreProximity;
-            vec3 cyanSkylineGlint = vec3(0.18, 0.78, 0.88) * glint2 * 0.34;
+            vec3 warmSkylineGlint = vec3(0.95, 0.64, 0.30) * glint * (0.28 + 0.42 * shimmerBand) * shoreProximity;
+            vec3 cyanSkylineGlint = vec3(0.14, 0.62, 0.72) * glint2 * 0.26;
             col += (warmSkylineGlint + cyanSkylineGlint) * (0.45 + 0.55 * fresnel);
 
-            // Distance coastal mist blend matching night horizon
+            // Distance coastal mist blend matching #071116 dark night fog
             float dist = length(cameraPosition - vWorldPos);
-            float fogAmt = 1.0 - exp(-pow(dist * 0.00145, 2.0));
-            vec3 mistCol = vec3(0.052, 0.135, 0.165);
+            float fogAmt = 1.0 - exp(-pow(dist * 0.00105, 2.0));
+            vec3 mistCol = vec3(0.027, 0.066, 0.086);
             col = mix(col, mistCol, clamp(fogAmt, 0.0, 0.88));
 
             gl_FragColor = vec4(col, waterMask * 0.90);
@@ -689,19 +695,20 @@ export class OSMCityBuilder {
     const mat = trackMat(
       res,
       new THREE.MeshPhysicalMaterial({
-        color: '#464d59',
+        color: '#222833',
         map: textures.asphaltColor,
         normalMap: textures.asphaltNormal,
         normalScale: new THREE.Vector2(0.85, 0.85),
         roughnessMap: textures.asphaltRoughness,
         roughness: 0.72,
         metalness: 0.08,
-        clearcoat: 0.28,
-        clearcoatRoughness: 0.22
+        clearcoat: 0.34,
+        clearcoatRoughness: 0.18,
+        envMapIntensity: 0.82
       })
     );
 
-    mat.customProgramCacheKey = () => 'apex_wet_asphalt_nfs_heat_v2';
+    mat.customProgramCacheKey = () => 'apex_wet_asphalt_nfs_heat_v5';
     mat.onBeforeCompile = (shader) => {
       shader.uniforms.uTime = wetUniforms.uTime;
       shader.uniforms.uCarPos = wetUniforms.uCarPos;
@@ -788,9 +795,9 @@ export class OSMCityBuilder {
           float puddleMacro = wetFbm(vWetWorldPos.xz * 0.048);
           float puddleDetail = wetNoise(vWetWorldPos.xz * 0.22);
           float wetPuddleMask = smoothstep(0.46, 0.67, puddleMacro * 0.82 + puddleDetail * 0.22);
-          // Wet water-filled asphalt deepens in albedo and turns mirror-smooth in puddles
-          diffuseColor.rgb *= mix(0.92, 0.58, wetPuddleMask);
-          roughnessFactor = mix(roughnessFactor, 0.045, wetPuddleMask * 0.92);
+          // Wet water-filled asphalt deepens in albedo and turns mirror-glossy in puddles with balanced night IBL
+          diffuseColor.rgb *= mix(0.86, 0.48, wetPuddleMask);
+          roughnessFactor = mix(roughnessFactor, 0.075, wetPuddleMask * 0.90);
           `
         )
         .replace(
@@ -811,16 +818,16 @@ export class OSMCityBuilder {
           vec3 wetViewDir = normalize(cameraPosition - vWetWorldPos);
           vec3 wetWorldN = normalize(vec3(wetRippleG.x * 0.14 * wetPuddleMask, 1.0, wetRippleG.y * 0.14 * wetPuddleMask));
           float wetNdotV = clamp(dot(wetWorldN, wetViewDir), 0.0, 1.0);
-          float wetFresnel = pow(1.0 - wetNdotV, 3.6);
+          float wetFresnel = pow(1.0 - wetNdotV, 3.8);
 
-          // Grazing-angle wet-road Fresnel reflections of NFS Heat teal coastal sky & Miami street shimmer
-          vec3 wetReflSky = vec3(0.068, 0.205, 0.245) * wetFresnel * (0.20 + 0.88 * wetPuddleMask);
+          // Grazing-angle wet-road Fresnel reflections of dark moody night sky & crisp street shimmer
+          vec3 wetReflSky = vec3(0.016, 0.042, 0.054) * wetFresnel * (0.10 + 0.48 * wetPuddleMask);
           float streetStreak = pow(0.5 + 0.5 * sin(vWetWorldPos.x * 0.14 + vWetWorldPos.z * 0.11 + wetRippleG.x * 3.0), 3.0);
           vec3 wetCityShimmer = mix(
-            vec3(0.95, 0.64, 0.28),
-            vec3(0.14, 0.72, 0.84),
+            vec3(0.56, 0.34, 0.14),
+            vec3(0.06, 0.34, 0.42),
             wetNoise(vWetWorldPos.xz * 0.032)
-          ) * streetStreak * wetFresnel * (0.07 + 0.26 * wetPuddleMask);
+          ) * streetStreak * wetFresnel * (0.03 + 0.14 * wetPuddleMask);
 
           // Live player rear taillight + exhaust flame reflections projected onto wet asphalt
           vec3 relCar = vWetWorldPos - uCarPos;
@@ -830,34 +837,34 @@ export class OSMCityBuilder {
           float backDist = -dot(relCar.xz, fwd2);
           float sideDist = dot(relCar.xz, right2);
 
-          float wetReflectBoost = 0.52 + 1.38 * wetPuddleMask + 0.45 * wetFresnel;
+          float wetReflectBoost = 0.36 + 1.15 * wetPuddleMask + 0.30 * wetFresnel;
 
-          // Twin rear taillight crimson streaks + diffuser bounce (1.3m .. 11.5m behind car)
-          float tailLong = smoothstep(1.15, 2.35, backDist) * exp(-max(0.0, backDist - 2.2) * 0.28);
-          float tailSpread = 0.22 + max(0.0, backDist - 1.5) * 0.055;
+          // Twin rear taillight crimson streaks + subtle diffuser bounce (1.2m .. 10.5m behind car)
+          float tailLong = smoothstep(1.20, 2.35, backDist) * exp(-max(0.0, backDist - 2.1) * 0.34);
+          float tailSpread = 0.16 + max(0.0, backDist - 1.5) * 0.045;
           float leftLamp = exp(-pow(sideDist + 0.72, 2.0) / tailSpread);
           float rightLamp = exp(-pow(sideDist - 0.72, 2.0) / tailSpread);
-          float centerBounce = exp(-pow(sideDist, 2.0) / (tailSpread * 2.1)) * 0.45;
+          float centerBounce = exp(-pow(sideDist, 2.0) / (tailSpread * 1.65)) * 0.24;
           float tailMask = (leftLamp + rightLamp + centerBounce) * tailLong * vertGate;
-          vec3 tailRefl = vec3(1.65, 0.075, 0.055) * uBrakeGlow * tailMask * wetReflectBoost;
+          vec3 tailRefl = vec3(0.88, 0.045, 0.032) * uBrakeGlow * tailMask * wetReflectBoost;
 
           // Orange / purple exhaust flame reflection right behind rear diffuser (1.2m .. 6.8m)
           float flameFlicker = 0.82 + 0.18 * sin(uTime * 52.0 + backDist * 3.5);
           float flameLong = smoothstep(1.05, 1.95, backDist) * exp(-max(0.0, backDist - 1.85) * 0.48);
           float flameLat = exp(-pow(sideDist, 2.0) / (0.28 + max(0.0, backDist - 1.2) * 0.07));
           float flameMask = flameLong * flameLat * vertGate * flameFlicker;
-          vec3 flameRefl = uFlameColor * 2.1 * uFlameGlow * flameMask * wetReflectBoost;
+          vec3 flameRefl = uFlameColor * 2.2 * uFlameGlow * flameMask * wetReflectBoost;
 
           // Subtle forward wet-puddle headlight sheen ahead of the player car
           float fwdDist = -backDist;
           float headLong = smoothstep(1.6, 4.0, fwdDist) * exp(-max(0.0, fwdDist - 4.0) * 0.095);
           float headLat = exp(-pow(sideDist, 2.0) / (1.8 + max(0.0, fwdDist) * 0.35));
-          vec3 headRefl = vec3(0.42, 0.58, 0.66) * headLong * headLat * vertGate * (0.14 + 0.42 * wetPuddleMask);
+          vec3 headRefl = vec3(0.28, 0.38, 0.44) * headLong * headLat * vertGate * (0.10 + 0.34 * wetPuddleMask);
 
           // Subtle raindrop ripple glint inside puddles
-          float rippleGlint = pow(clamp(length(wetRippleG), 0.0, 1.0), 2.0) * wetPuddleMask * 0.14;
+          float rippleGlint = pow(clamp(length(wetRippleG), 0.0, 1.0), 2.0) * wetPuddleMask * 0.10;
 
-          totalEmissiveRadiance += wetReflSky + wetCityShimmer + tailRefl + flameRefl + headRefl + vec3(0.18, 0.34, 0.38) * rippleGlint;
+          totalEmissiveRadiance += wetReflSky + wetCityShimmer + tailRefl + flameRefl + headRefl + vec3(0.10, 0.20, 0.24) * rippleGlint;
           `
         );
     };
@@ -950,9 +957,10 @@ export class OSMCityBuilder {
         map: textures.concreteColor,
         normalMap: textures.concreteNormal,
         roughnessMap: textures.concreteRoughness,
-        color: '#6e7684',
+        color: '#626b7a',
         roughness: 0.84,
-        metalness: 0.06
+        metalness: 0.06,
+        envMapIntensity: 0.45
       })
     );
 
@@ -962,9 +970,10 @@ export class OSMCityBuilder {
         map: textures.pavementColor,
         normalMap: textures.pavementNormal,
         roughnessMap: textures.pavementRoughness,
-        color: '#6b707a',
+        color: '#58606d',
         roughness: 0.86,
-        metalness: 0.05
+        metalness: 0.05,
+        envMapIntensity: 0.42
       })
     );
 
@@ -1340,8 +1349,9 @@ export class OSMCityBuilder {
         map: textures.concreteColor,
         normalMap: textures.concreteNormal,
         roughnessMap: textures.concreteRoughness,
-        color: '#505764',
-        roughness: 0.88
+        color: '#565f6e',
+        roughness: 0.86,
+        envMapIntensity: 0.42
       })
     );
 
@@ -1513,8 +1523,9 @@ export class OSMCityBuilder {
         map: textures.concreteColor,
         normalMap: textures.concreteNormal,
         roughnessMap: textures.concreteRoughness,
-        color: '#343b48',
-        roughness: 0.82
+        color: '#4c5564',
+        roughness: 0.80,
+        envMapIntensity: 0.44
       })
     );
     const fixtureMat = trackMat(
@@ -1838,15 +1849,16 @@ export class OSMCityBuilder {
       quality === 'low' ? 180 : quality === 'medium' ? 320 : 450;
 
     if (osmData && Array.isArray(osmData.buildings) && osmData.buildings.length > 0) {
+      const trackSamples = track.getSamples();
       let placed = 0;
       for (const b of osmData.buildings) {
         if (placed >= maxBuildings) break;
 
         // Keep Biscayne Bay open water clear east of shoreline
-        if (b.cx > 268) continue;
+        if (b.cx > 268 || b.pts.length < 3) continue;
 
         const centerSample = track.sampleAt(b.cx, b.cz);
-        if (Math.abs(centerSample.lateralOffset) < centerSample.halfWidth + 10) {
+        if (Math.abs(centerSample.lateralOffset) < centerSample.halfWidth + 12.5) {
           continue;
         }
 
@@ -1856,19 +1868,63 @@ export class OSMCityBuilder {
         let minZ = Infinity;
         let maxZ = -Infinity;
 
-        for (const [px, pz] of b.pts) {
+        // 1. Check all polygon vertices AND sampled points every ~4m along every polygon edge
+        for (let i = 0; i < b.pts.length; i++) {
+          const [px, pz] = b.pts[i];
           if (px < minX) minX = px;
           if (px > maxX) maxX = px;
           if (pz < minZ) minZ = pz;
           if (pz > maxZ) maxZ = pz;
 
           const sp = track.sampleAt(px, pz);
-          if (Math.abs(sp.lateralOffset) < sp.halfWidth + 5.5) {
+          if (Math.abs(sp.lateralOffset) < sp.halfWidth + 11.5) {
             hitsRoad = true;
             break;
           }
+
+          const [nx, nz] = b.pts[(i + 1) % b.pts.length];
+          const edgeLen = Math.hypot(nx - px, nz - pz);
+          const edgeSteps = Math.max(1, Math.ceil(edgeLen / 4.0));
+          for (let k = 1; k < edgeSteps; k++) {
+            const t = k / edgeSteps;
+            const ex = px + (nx - px) * t;
+            const ez = pz + (nz - pz) * t;
+            const esp = track.sampleAt(ex, ez);
+            if (Math.abs(esp.lateralOffset) < esp.halfWidth + 11.5) {
+              hitsRoad = true;
+              break;
+            }
+          }
+          if (hitsRoad) break;
         }
-        if (hitsRoad || b.pts.length < 3) continue;
+
+        // 2. Check if any track centerline or road edge passes THROUGH the interior of this polygon
+        if (!hitsRoad) {
+          const aabbPad = 24;
+          for (let i = 0; i < trackSamples.length; i++) {
+            const sp = trackSamples[i];
+            const sx = sp.point.x;
+            const sz = sp.point.z;
+            if (
+              sx < minX - aabbPad ||
+              sx > maxX + aabbPad ||
+              sz < minZ - aabbPad ||
+              sz > maxZ + aabbPad
+            ) {
+              continue;
+            }
+            const edgeOff = sp.halfWidth + 10.5;
+            if (
+              pointInPolygon(sx, sz, b.pts) ||
+              pointInPolygon(sx - sp.right.x * edgeOff, sz - sp.right.z * edgeOff, b.pts) ||
+              pointInPolygon(sx + sp.right.x * edgeOff, sz + sp.right.z * edgeOff, b.pts)
+            ) {
+              hitsRoad = true;
+              break;
+            }
+          }
+        }
+        if (hitsRoad) continue;
 
         // Build Shape in (x, -z) plane so rotateX(-PI/2) extrudes upward (+Y)
         const shape = new THREE.Shape();
@@ -2008,51 +2064,55 @@ export class OSMCityBuilder {
       glass_tower: trackMat(
         res,
         new THREE.MeshPhysicalMaterial({
-          color: '#b8cce0',
+          color: '#8ea2b8',
           map: textures.buildingTextures[0],
           emissiveMap: textures.buildingTextures[0],
-          emissive: new THREE.Color('#c8deff'),
-          emissiveIntensity: 0.72,
-          roughness: 0.16,
-          metalness: 0.62,
-          clearcoat: 0.85
+          emissive: new THREE.Color('#a8c8f0'),
+          emissiveIntensity: 0.62,
+          roughness: 0.22,
+          metalness: 0.50,
+          clearcoat: 0.60,
+          envMapIntensity: 0.75
         })
       ),
       neon_commercial: trackMat(
         res,
         new THREE.MeshPhysicalMaterial({
-          color: '#ccd4e0',
+          color: '#a4aebc',
           map: textures.buildingTextures[1],
           emissiveMap: textures.buildingTextures[1],
-          emissive: new THREE.Color('#ffe0f2'),
-          emissiveIntensity: 0.78,
-          roughness: 0.28,
-          metalness: 0.32
+          emissive: new THREE.Color('#f0c8e2'),
+          emissiveIntensity: 0.66,
+          roughness: 0.34,
+          metalness: 0.28,
+          envMapIntensity: 0.65
         })
       ),
       waterfront_condo: trackMat(
         res,
         new THREE.MeshPhysicalMaterial({
-          color: '#c8cdd6',
+          color: '#9fa6b2',
           map: textures.buildingTextures[2],
           emissiveMap: textures.buildingTextures[2],
-          emissive: new THREE.Color('#ffe4bd'),
-          emissiveIntensity: 0.7,
-          roughness: 0.36,
-          metalness: 0.25
+          emissive: new THREE.Color('#f0d4ac'),
+          emissiveIntensity: 0.60,
+          roughness: 0.40,
+          metalness: 0.22,
+          envMapIntensity: 0.65
         })
       ),
       concrete_midrise: trackMat(
         res,
         new THREE.MeshPhysicalMaterial({
-          color: '#adb5c2',
+          color: '#8c94a2',
           map: textures.buildingTextures[3],
           normalMap: textures.concreteNormal,
           emissiveMap: textures.buildingTextures[3],
-          emissive: new THREE.Color('#d2e2f8'),
-          emissiveIntensity: 0.56,
-          roughness: 0.55,
-          metalness: 0.18
+          emissive: new THREE.Color('#b8cce6'),
+          emissiveIntensity: 0.50,
+          roughness: 0.60,
+          metalness: 0.16,
+          envMapIntensity: 0.55
         })
       )
     };
@@ -2334,9 +2394,9 @@ export class OSMCityBuilder {
       res,
       new THREE.MeshBasicMaterial({
         map: haloTex,
-        color: '#ffbe70',
+        color: '#ffb45c',
         transparent: true,
-        opacity: 0.16,
+        opacity: 0.085,
         blending: THREE.AdditiveBlending,
         depthWrite: false
       })

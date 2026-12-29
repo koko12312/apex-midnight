@@ -39,6 +39,7 @@ import {
 } from '../world/OSMCityBuilder';
 import { RealCityTextures, createRealCityTextures } from '../world/RealTextures';
 import { SpeedTrap, Track } from '../world/Track';
+import { TrafficManager } from '../world/TrafficManager';
 import { ChaseCamera } from './ChaseCamera';
 
 type EnginePhase =
@@ -87,6 +88,7 @@ export class GameEngine {
   private cityGroup: THREE.Group | null = null;
   private cityHandle: CityUpdateHandle | null = null;
   private cityQuality: QualityLevel | null = null;
+  private traffic: TrafficManager | null = null;
   private effects: EffectsManager | null = null;
   private dirLight: THREE.DirectionalLight | null = null;
   private warmLampLight: THREE.PointLight | null = null;
@@ -96,6 +98,7 @@ export class GameEngine {
   private composer: EffectComposer | null = null;
   private renderPass: RenderPass | null = null;
   private bloomPass: UnrealBloomPass | null = null;
+  private outputPass: OutputPass | null = null;
   private composerScene: THREE.Scene | null = null;
   private composerCamera: THREE.Camera | null = null;
 
@@ -150,11 +153,12 @@ export class GameEngine {
     this.renderer.toneMappingExposure = 1.0;
     this.applyQualityToRenderer(settings.quality);
 
-    // Environment reflection map for clearcoat metallic car paint
+    // Environment reflection maps: RoomEnvironment fallback + custom balanced Miami Night IBL (zero HDRI whiteout!)
     const pmrem = new THREE.PMREMGenerator(this.renderer);
     const roomEnv = new RoomEnvironment();
     this.envRT = pmrem.fromScene(roomEnv, 0.04);
     roomEnv.dispose();
+    this.cityEnvRT = this.buildMiamiNightEnvRT(pmrem);
     pmrem.dispose();
 
     this.audio = new AudioEngine();
@@ -340,6 +344,7 @@ export class GameEngine {
       this.cityQuality !== settings.quality
     ) {
       this.rebuildCity(settings.quality);
+      this.rebuildTraffic(settings.quality);
     }
   }
 
@@ -349,8 +354,10 @@ export class GameEngine {
       if (this.composer) {
         this.composer.dispose();
         this.bloomPass?.dispose();
+        this.outputPass?.dispose();
         this.composer = null;
         this.bloomPass = null;
+        this.outputPass = null;
       }
       return;
     }
@@ -366,25 +373,26 @@ export class GameEngine {
       try {
         this.composer?.dispose();
         this.bloomPass?.dispose();
+        this.outputPass?.dispose();
         this.composer = new EffectComposer(this.renderer);
         this.renderPass = new RenderPass(scene, camera);
         this.bloomPass = new UnrealBloomPass(
           new THREE.Vector2(w, h),
-          quality === 'high' ? 0.34 : 0.24,
-          0.38,
-          1.0
+          quality === 'high' ? 0.26 : 0.18,
+          0.34,
+          1.12
         );
-        const outputPass = new OutputPass();
+        this.outputPass = new OutputPass();
         this.composer.addPass(this.renderPass);
         this.composer.addPass(this.bloomPass);
-        this.composer.addPass(outputPass);
+        this.composer.addPass(this.outputPass);
         this.composerScene = scene;
         this.composerCamera = camera;
       } catch {
         this.composer = null;
       }
     } else if (this.bloomPass) {
-      this.bloomPass.strength = quality === 'high' ? 0.34 : 0.24;
+      this.bloomPass.strength = quality === 'high' ? 0.26 : 0.18;
     }
   }
 
@@ -402,17 +410,89 @@ export class GameEngine {
     }
   }
 
+  /**
+   * Builds a physically balanced coastal Miami Night IBL environment map:
+   * deep midnight teal sky + controlled warm sodium, neon cyan & Miami magenta
+   * horizon light bands (no 80+ HDR sun/floodlight spikes that blow wet asphalt
+   * and building walls out to pure white).
+   */
+  private buildMiamiNightEnvRT(
+    pmrem: THREE.PMREMGenerator
+  ): THREE.WebGLRenderTarget {
+    const envScene = new THREE.Scene();
+    envScene.background = new THREE.Color('#071018');
+
+    const domeGeo = new THREE.SphereGeometry(24, 24, 16);
+    const domeMat = new THREE.ShaderMaterial({
+      side: THREE.BackSide,
+      vertexShader: /* glsl */ `
+        varying vec3 vDir;
+        void main() {
+          vDir = normalize(position);
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        varying vec3 vDir;
+        void main() {
+          float y = vDir.y;
+          vec3 ground = vec3(0.06, 0.09, 0.12);
+          vec3 horizon = vec3(0.09, 0.17, 0.22);
+          vec3 zenith = vec3(0.02, 0.05, 0.08);
+          vec3 col = y >= 0.0
+            ? mix(horizon, zenith, smoothstep(0.0, 0.65, y))
+            : mix(horizon, ground, smoothstep(0.0, -0.35, y));
+          gl_FragColor = vec4(col, 1.0);
+        }
+      `
+    });
+    envScene.add(new THREE.Mesh(domeGeo, domeMat));
+
+    // Controlled Miami skyline & neon reflection ribbons around the horizon
+    const stripGeo = new THREE.PlaneGeometry(1, 1);
+    const strips: {
+      pos: [number, number, number];
+      scale: [number, number];
+      color: string;
+    }[] = [
+      // Overhead soft cool moonlight canopy strip (gives crisp hood reflections)
+      { pos: [0, 14, 0], scale: [14, 14], color: '#2b4a62' },
+      // Warm sodium downtown glow strips (west & north-west)
+      { pos: [-16, 3.5, -8], scale: [14, 2.8], color: '#b87638' },
+      { pos: [-14, 2.8, 10], scale: [12, 2.4], color: '#a86832' },
+      // Electric NFS Heat cyan & magenta accent strips (gives wet puddles & car paint color!)
+      { pos: [16, 3.2, -9], scale: [12, 2.4], color: '#1ca8c8' },
+      { pos: [15, 2.6, 11], scale: [10, 2.2], color: '#b82e78' },
+      { pos: [0, 3.0, -17], scale: [16, 2.6], color: '#247aa0' },
+      { pos: [0, 2.8, 17], scale: [14, 2.4], color: '#8f4870' }
+    ];
+
+    const stripMats: THREE.Material[] = [];
+    for (const s of strips) {
+      const m = new THREE.MeshBasicMaterial({
+        color: s.color,
+        side: THREE.DoubleSide
+      });
+      stripMats.push(m);
+      const mesh = new THREE.Mesh(stripGeo, m);
+      mesh.position.set(s.pos[0], s.pos[1], s.pos[2]);
+      mesh.lookAt(0, 0, 0);
+      mesh.scale.set(s.scale[0], s.scale[1], 1);
+      envScene.add(mesh);
+    }
+
+    const rt = pmrem.fromScene(envScene, 0.04);
+    domeGeo.dispose();
+    domeMat.dispose();
+    stripGeo.dispose();
+    stripMats.forEach((m) => m.dispose());
+    return rt;
+  }
+
   private loadRealHDRIs(): void {
     const rgbe = new RGBELoader();
     const pmrem = new THREE.PMREMGenerator(this.renderer);
     pmrem.compileEquirectangularShader();
-    let remaining = 2;
-    const doneOne = (): void => {
-      remaining -= 1;
-      if (remaining <= 0) {
-        pmrem.dispose();
-      }
-    };
 
     rgbe.load(
       './assets/hdri/golden_bay_1k.hdr',
@@ -421,28 +501,11 @@ export class GameEngine {
         this.garageEnvRT = pmrem.fromEquirectangular(tex);
         tex.dispose();
         this.garageScene.setEnvironment(this.garageEnvRT.texture);
-        doneOne();
+        pmrem.dispose();
       },
       undefined,
       () => {
-        doneOne();
-      }
-    );
-
-    rgbe.load(
-      './assets/hdri/shanghai_bund_1k.hdr',
-      (tex) => {
-        tex.mapping = THREE.EquirectangularReflectionMapping;
-        this.cityEnvRT = pmrem.fromEquirectangular(tex);
-        tex.dispose();
-        if (this.raceScene) {
-          this.raceScene.environment = this.cityEnvRT.texture;
-        }
-        doneOne();
-      },
-      undefined,
-      () => {
-        doneOne();
+        pmrem.dispose();
       }
     );
   }
@@ -533,17 +596,17 @@ export class GameEngine {
       this.raceScene.environment = this.cityEnvRT
         ? this.cityEnvRT.texture
         : this.envRT.texture;
-      this.raceScene.fog = new THREE.FogExp2('#0d2027', 0.00145);
+      this.raceScene.fog = new THREE.FogExp2('#071116', 0.00105);
 
       const aspect =
         (this.canvas.clientWidth || window.innerWidth) /
         Math.max(1, this.canvas.clientHeight || window.innerHeight);
       this.raceCamera = new THREE.PerspectiveCamera(62, aspect, 0.25, 1600);
 
-      const hemi = new THREE.HemisphereLight('#2a5c6c', '#0b1218', 0.75);
+      const hemi = new THREE.HemisphereLight('#26485e', '#101822', 0.62);
       this.raceScene.add(hemi);
 
-      const dir = new THREE.DirectionalLight('#7cb6d8', 1.15);
+      const dir = new THREE.DirectionalLight('#5a7ba2', 0.44);
       dir.position.set(140, 220, 120);
       dir.castShadow = true;
       dir.shadow.camera.near = 20;
@@ -561,14 +624,17 @@ export class GameEngine {
       this.dirLight = dir;
 
       // 2 Leapfrogging Dynamic Streetlamp PointLights (zero mobile GPU bloat, sweeps real highlights across car paint!)
-      this.warmLampLight = new THREE.PointLight('#ffbe70', 22, 36, 1.65);
-      this.coolLampLight = new THREE.PointLight('#6ce8ff', 12, 32, 1.65);
+      this.warmLampLight = new THREE.PointLight('#ffba68', 13, 34, 1.75);
+      this.coolLampLight = new THREE.PointLight('#6ce8ff', 8, 30, 1.75);
       this.raceScene.add(this.warmLampLight, this.coolLampLight);
 
       this.effects = new EffectsManager(this.raceScene, this.ensureTextures());
       this.rebuildCity(q);
+      this.traffic = new TrafficManager(this.raceScene, this.track, q);
     } else if (this.cityQuality !== this.saveManager.getSettings().quality) {
-      this.rebuildCity(this.saveManager.getSettings().quality);
+      const nextQ = this.saveManager.getSettings().quality;
+      this.rebuildCity(nextQ);
+      this.rebuildTraffic(nextQ);
     }
   }
 
@@ -591,6 +657,12 @@ export class GameEngine {
       (this.cityGroup.userData.cityHandle as CityUpdateHandle | undefined) ?? null;
     this.raceScene.add(this.cityGroup);
     this.cityQuality = quality;
+  }
+
+  private rebuildTraffic(quality: QualityLevel): void {
+    if (!this.raceScene || !this.track) return;
+    this.traffic?.dispose();
+    this.traffic = new TrafficManager(this.raceScene, this.track, quality);
   }
 
   private updateLeapfrogStreetlamps(px: number, pz: number): void {
@@ -1075,6 +1147,9 @@ export class GameEngine {
     const st = this.playerPhysics.getState();
     this.worldClock += dt;
     this.cityHandle?.update(dt, this.worldClock, st);
+    if (this.phase === 'countdown' || this.phase === 'racing') {
+      this.traffic?.update(dt, st);
+    }
     this.updateLeapfrogStreetlamps(st.x, st.z);
 
     const activeSpec = getCarSpec(this.saveManager.getSelectedCarId());
@@ -1137,11 +1212,14 @@ export class GameEngine {
     this.garageCarRig?.dispose();
     this.garageScene.dispose();
     this.cityHandle?.dispose();
+    this.traffic?.dispose();
+    this.traffic = null;
     this.effects?.dispose();
     this.textures?.dispose();
     this.garageEnvRT?.dispose();
     this.cityEnvRT?.dispose();
     this.bloomPass?.dispose();
+    this.outputPass?.dispose();
     this.composer?.dispose();
     this.envRT.dispose();
     this.renderer.dispose();

@@ -941,14 +941,14 @@ export async function loadCustomGLBCar(
   if (isPlayer) {
     headlightSpot = new THREE.SpotLight(
       visuals.headlightColor,
-      4.2,
-      58,
-      Math.PI / 4.6,
-      0.45,
-      1.35
+      2.6,
+      54,
+      Math.PI / 4.8,
+      0.65,
+      1.45
     );
-    headlightSpot.position.set(0, Math.max(0.52, finalSize.y * 0.45), frontLampZ + 0.08);
-    headlightSpot.target.position.set(0, 0, frontLampZ - 20);
+    headlightSpot.position.set(0, Math.max(0.52, finalSize.y * 0.45), frontLampZ - 0.15);
+    headlightSpot.target.position.set(0, 0, frontLampZ - 22);
     bodyGroup.add(headlightSpot);
     bodyGroup.add(headlightSpot.target);
 
@@ -1073,7 +1073,7 @@ export async function loadCustomGLBCar(
     } else if (fallbackTaillightMat) {
       fallbackTaillightMat.emissiveIntensity = state.brakeLight ? 4.2 : 0.75;
     }
-    const targetPoolOpacity = state.brakeLight ? 0.65 : 0.24;
+    const targetPoolOpacity = state.brakeLight ? 0.26 : 0.10;
     taillightPoolMat.opacity +=
       (targetPoolOpacity - taillightPoolMat.opacity) * Math.min(1, safeDt * 24);
 

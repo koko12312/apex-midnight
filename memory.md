@@ -92,3 +92,32 @@
   - Game Dev Expert Review scored **8.9 / 10** (World & Photorealism **9.4**, Real-Car Fidelity **9.1**, Physics **8.9**, Stability/Perf **8.8**, Sound/UI **7.6** pre-hotfix).
   - Applied all 4 Expert Review hotfixes before release: NOS 5-bottle `/100` progressive drain, Reverse `R` gear display, per-car factory `idleRpm`/`redlineRpm` tachometer scaling, and stable even/odd streetlamp PointLight assignment (no gold↔cyan swap pop).
   - Switched `.github/workflows/build-apk.yml` release step to official `gh release create` for fast reliable APK publishing.
+
+## Standing User Rule
+- **Do NOT `git push` or build/publish Android APKs** until the user explicitly asks to push/release. Keep all iteration local until requested.
+
+## v2.1.0 Street-View Miami Overhaul (Local Iteration — In Progress)
+- **Step 1 (Done):**
+  - Built `src/world/StreetscapeBuilder.ts` (4 hero 24H illuminated gas stations, 5 highway overpass bridges with recessed under-lights, 8 perpendicular cross-streets with zebra crosswalks, dense eye-level retail storefronts/warehouses/multi-level parking decks, leafy subtropical street trees, bus shelters, 35 curbside parked cars, distant Miami Beach illuminated skyline & Bayside Marina piers/yachts).
+  - Built `src/world/TrafficManager.ts` (live oncoming city traffic in left lanes with twin headlights, taillights, and wet-road glow pools).
+  - Upgraded `src/effects/EffectsManager.ts` (razor-thin slanted `THREE.LineSegments` rain streaks replacing blurry `THREE.Points` blobs).
+  - Re-calibrated night sky dome, wet-asphalt Fresnel balance, fog, and streetlamp lighting in `src/world/OSMCityBuilder.ts` and `src/core/GameEngine.ts`.
+  - Passed `npx.cmd tsc --noEmit` (0 errors) and local `npm.cmd run build` cleanly.
+  - Started local Vite dev server on `http://localhost:5173` for live Chrome QA.
+- **Step 2 & Step 3 (Live Chrome QA + Visual Polish Fixes — Done):**
+  - First live Chrome QA pass confirmed zero JS/WebGL/404 errors, dark midnight sky, razor-thin diagonal rain streaks, and dense streetscape, while catching 4 critical visual issues in screenshots:
+    1. Large OSM glass skyscraper polygon spanning across Biscayne Blvd just past the start gantry (`OSMCityBuilder.ts` only checked centroid/vertices, missing edges/interiors crossing the track). Fixed with 4m polygon-edge sampling + AABB track-sample `pointInPolygon` interior checks.
+    2. Blown-out white road specular glare & glowing yellow skyscraper reflection caused by unattenuated HDRI `envMapIntensity: 1.0` + `0.045` puddle roughness + bloom threshold `1.0`. Fixed by setting `envMapIntensity: 0.18–0.28` across road/concrete/buildings/streetscape, puddle roughness `0.14`, balanced bloom (`threshold: 1.12, strength: 0.26`), and toned-down taillight ground pool (`GLBCarLoader.ts`).
+    3. Faceted low-poly `IcosahedronGeometry` street trees replaced with alpha-tested 9-card organic subtropical leaf-cluster canopies on branched trunks.
+    4. Upgraded retail storefront (1024×512), warehouse, and parking deck textures with metric world-space UVs (zero stretching on walls/roofs) and repositioned hero 24H Gas Stations along Biscayne Blvd.
+  - Round 2 live Chrome QA verified all 4 fixes (clear open Biscayne Blvd, organic leafy trees, architectural retail + glowing pink 24H gas station canopy, realistic taillight streaks) and isolated the final residual left-lane/viaduct whiteout to `shanghai_bund_1k.hdr`'s 80+ HDR west-hemisphere floodlight lobe.
+  - Replaced race-scene HDRI with a custom physically balanced `buildMiamiNightEnvRT` PMREM environment (deep midnight teal dome + controlled warm sodium, neon cyan & Miami magenta horizon reflection ribbons), restored deep mirror-wet puddles (`roughness: 0.075`, `envMapIntensity: 0.82`) with zero whiteout, and softened `headlightSpot` close-range barrier flare (`GLBCarLoader.ts`).
+- **Step 4 (Game Dev Expert Review Loop — Cycle 1: 8.4/10 -> Polish Applied for Cycle 2 >= 9.0):**
+  - Expert Reviewer scored Cycle 1 at **8.4 / 10 (PASS)** and identified 3 surgical fixes to reach >= 9.1 EXCELLENT:
+    1. Upgraded taillight light-trail ribbons (`EffectsManager.ts`) with 64×64 soft Gaussian cross-section alpha texture + UVs, slimmer width (`0.040`), shorter lifetime (`0.16s`), camera-distance near-fade (`smoothstep(1.8..4.4)`), deep crimson RGB (`1.0, 0.04, 0.06`), peak alpha `0.42`, plus zero-upload guard in `updateSmoke`.
+    2. Remapped neon blade signs & bus-shelter ad panels (`StreetscapeBuilder.ts`) to single clean quadrants of the 2×2 neon atlas (zero 2×2 cramping) and added additive radial pink/cyan canopy light spill planes onto all 5 hero 24H gas station forecourts & roadside wet asphalt.
+    3. Lifted concrete black-crush across viaduct Jersey barriers, overpasses & warehouse bases (`HemisphereLight` `0.62`, `buildMiamiNightEnvRT` ground bounce, `concreteMat`/`sidewalkMat` `#626b7a` / `envMapIntensity: 0.45`) and added explicit `outputPass.dispose()` in `GameEngine.ts`.
+- **Step 5 (Cycle 2 QA + Expert Review 9.2 / 10 EXCELLENT + Local Commit — Done):**
+  - Cycle 2 live Chrome QA (`1280×720`) verified 0 JS/WebGL/404 errors and confirmed all 3 fixes live.
+  - Independent Game Dev Expert Reviewer Cycle 2 score: **9.2 / 10 — EXCELLENT** (Street-View World & Photorealism **9.1**, Lighting & Wet-Asphalt Shaders **9.2**, Car Visuals & Motion Feel **9.0**, Performance & Memory Disposal **9.6**).
+  - Stopped temporary Vite dev server and committed locally on `main` (**NOT pushed, NO APK built** per standing user rule).

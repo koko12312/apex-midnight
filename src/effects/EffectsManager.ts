@@ -10,12 +10,23 @@ const MAX_SKID_QUADS = 900;
 const SKID_HALF_WIDTH = 0.14;
 const MAX_SMOKE = 220;
 const MAX_SPARKS = 180;
-const MAX_RAIN = 650;
+const MAX_RAIN = 420;
+const RAIN_CYLINDER_RADIUS = 16.5;
+const RAIN_MIN_RADIUS = 2.2;
+const RAIN_HEIGHT = 18.0;
+const RAIN_STREAK_LEN = 0.85;
+const RAIN_VX = 3.8;
+const RAIN_VY = -28.0;
+const RAIN_VZ = 1.4;
+const RAIN_SPEED = Math.hypot(RAIN_VX, RAIN_VY, RAIN_VZ);
+const RAIN_TAIL_DX = (-RAIN_VX / RAIN_SPEED) * RAIN_STREAK_LEN;
+const RAIN_TAIL_DY = (-RAIN_VY / RAIN_SPEED) * RAIN_STREAK_LEN;
+const RAIN_TAIL_DZ = (-RAIN_VZ / RAIN_SPEED) * RAIN_STREAK_LEN;
 const MAX_TRACKED_VEHICLES = 12;
 const TAIL_RIBBON_COUNT = 2;
 const TAIL_RIBBON_POINTS = 28;
-const TAIL_RIBBON_HALF_WIDTH = 0.068;
-const TAIL_RIBBON_MAX_AGE = 0.34;
+const TAIL_RIBBON_HALF_WIDTH = 0.040;
+const TAIL_RIBBON_MAX_AGE = 0.16;
 
 interface WheelTrail {
   active: boolean;
@@ -94,17 +105,20 @@ export class EffectsManager {
   private readonly sparkMesh: THREE.InstancedMesh;
   private sparkCursor = 0;
 
-  // Night rain streaks
+  // Razor-thin angled night rain streaks (LineSegments)
+  private readonly rainHeads: Float32Array;
   private readonly rainPos: Float32Array;
   private readonly rainGeo: THREE.BufferGeometry;
-  private readonly rainMat: THREE.PointsMaterial;
-  private readonly rainPoints: THREE.Points;
+  private readonly rainMat: THREE.LineBasicMaterial;
+  private readonly rainLines: THREE.LineSegments;
+  private rainInitialized = false;
 
   // NFS Heat glowing red taillight light-trail ribbons (2 pre-allocated ring buffers)
   private readonly tailRibbons: [TailRibbonState, TailRibbonState];
   private readonly tailPos: Float32Array;
   private readonly tailCol: Float32Array;
   private readonly tailGeo: THREE.BufferGeometry;
+  private readonly tailTex: THREE.CanvasTexture;
   private readonly tailMat: THREE.MeshBasicMaterial;
   private readonly tailMesh: THREE.Mesh;
 
@@ -274,29 +288,43 @@ export class EffectsManager {
     this.sparkMesh.renderOrder = 6;
     this.scene.add(this.sparkMesh);
 
-    // 4. Night rain streaks setup
-    this.rainPos = new Float32Array(MAX_RAIN * 3);
+    // 4. Razor-thin angled night rain streaks (LineSegments in tight camera cylinder)
+    this.rainHeads = new Float32Array(MAX_RAIN * 3);
+    this.rainPos = new Float32Array(MAX_RAIN * 2 * 3);
     for (let i = 0; i < MAX_RAIN; i++) {
-      this.rainPos[i * 3] = (Math.random() - 0.5) * 36;
-      this.rainPos[i * 3 + 1] = Math.random() * 20;
-      this.rainPos[i * 3 + 2] = (Math.random() - 0.5) * 36;
+      const angle = Math.random() * Math.PI * 2;
+      const radius =
+        RAIN_MIN_RADIUS + Math.sqrt(Math.random()) * (RAIN_CYLINDER_RADIUS - RAIN_MIN_RADIUS);
+      const rx = Math.cos(angle) * radius;
+      const ry = Math.random() * RAIN_HEIGHT;
+      const rz = Math.sin(angle) * radius;
+      this.rainHeads[i * 3] = rx;
+      this.rainHeads[i * 3 + 1] = ry;
+      this.rainHeads[i * 3 + 2] = rz;
+
+      const pOff = i * 6;
+      this.rainPos[pOff] = rx;
+      this.rainPos[pOff + 1] = ry;
+      this.rainPos[pOff + 2] = rz;
+      this.rainPos[pOff + 3] = rx + RAIN_TAIL_DX;
+      this.rainPos[pOff + 4] = ry + RAIN_TAIL_DY;
+      this.rainPos[pOff + 5] = rz + RAIN_TAIL_DZ;
     }
     this.rainGeo = new THREE.BufferGeometry();
     const rPosAttr = new THREE.BufferAttribute(this.rainPos, 3);
     rPosAttr.setUsage(THREE.DynamicDrawUsage);
     this.rainGeo.setAttribute('position', rPosAttr);
 
-    this.rainMat = new THREE.PointsMaterial({
-      color: '#8cc8ff',
-      size: 0.14,
+    this.rainMat = new THREE.LineBasicMaterial({
+      color: '#a8c8d8',
       transparent: true,
-      opacity: 0.38,
-      depthWrite: false,
-      blending: THREE.AdditiveBlending
+      opacity: 0.16,
+      depthWrite: false
     });
-    this.rainPoints = new THREE.Points(this.rainGeo, this.rainMat);
-    this.rainPoints.frustumCulled = false;
-    this.scene.add(this.rainPoints);
+    this.rainLines = new THREE.LineSegments(this.rainGeo, this.rainMat);
+    this.rainLines.frustumCulled = false;
+    this.rainLines.renderOrder = 7;
+    this.scene.add(this.rainLines);
 
     // 5. NFS Heat high-speed glowing red taillight light-trail ribbons (2 ring buffers)
     const createRibbonState = (): TailRibbonState => ({
@@ -316,11 +344,20 @@ export class EffectsManager {
     const segsPerRibbon = TAIL_RIBBON_POINTS - 1;
     this.tailPos = new Float32Array(totalTailVerts * 3);
     this.tailCol = new Float32Array(totalTailVerts * 4);
+    const tailUvs = new Float32Array(totalTailVerts * 2);
 
     const tailIndices = new Uint16Array(TAIL_RIBBON_COUNT * segsPerRibbon * 6);
     let idxPtr = 0;
     for (let r = 0; r < TAIL_RIBBON_COUNT; r++) {
       const vBase = r * vertsPerRibbon;
+      for (let s = 0; s < TAIL_RIBBON_POINTS; s++) {
+        const u = s / segsPerRibbon;
+        const uvOff = (vBase + s * 2) * 2;
+        tailUvs[uvOff] = u;
+        tailUvs[uvOff + 1] = 0;
+        tailUvs[uvOff + 2] = u;
+        tailUvs[uvOff + 3] = 1;
+      }
       for (let s = 0; s < segsPerRibbon; s++) {
         const a = vBase + s * 2;
         const b = a + 1;
@@ -335,6 +372,23 @@ export class EffectsManager {
       }
     }
 
+    // Soft Gaussian cross-section alpha texture (bright crimson core at v=0.5, smooth zero edge at v=0/1)
+    const ribbonCanvas = document.createElement('canvas');
+    ribbonCanvas.width = 64;
+    ribbonCanvas.height = 64;
+    const rCtx = ribbonCanvas.getContext('2d')!;
+    const rGrad = rCtx.createLinearGradient(0, 0, 0, 64);
+    rGrad.addColorStop(0.0, 'rgba(255, 255, 255, 0.0)');
+    rGrad.addColorStop(0.22, 'rgba(255, 255, 255, 0.25)');
+    rGrad.addColorStop(0.5, 'rgba(255, 255, 255, 1.0)');
+    rGrad.addColorStop(0.78, 'rgba(255, 255, 255, 0.25)');
+    rGrad.addColorStop(1.0, 'rgba(255, 255, 255, 0.0)');
+    rCtx.fillStyle = rGrad;
+    rCtx.fillRect(0, 0, 64, 64);
+    this.tailTex = new THREE.CanvasTexture(ribbonCanvas);
+    this.tailTex.colorSpace = THREE.SRGBColorSpace;
+    this.tailTex.needsUpdate = true;
+
     this.tailGeo = new THREE.BufferGeometry();
     const tPosAttr = new THREE.BufferAttribute(this.tailPos, 3);
     tPosAttr.setUsage(THREE.DynamicDrawUsage);
@@ -342,9 +396,11 @@ export class EffectsManager {
     tColAttr.setUsage(THREE.DynamicDrawUsage);
     this.tailGeo.setAttribute('position', tPosAttr);
     this.tailGeo.setAttribute('color', tColAttr);
+    this.tailGeo.setAttribute('uv', new THREE.BufferAttribute(tailUvs, 2));
     this.tailGeo.setIndex(new THREE.BufferAttribute(tailIndices, 1));
 
     this.tailMat = new THREE.MeshBasicMaterial({
+      map: this.tailTex,
       vertexColors: true,
       transparent: true,
       blending: THREE.AdditiveBlending,
@@ -674,10 +730,12 @@ export class EffectsManager {
         }
 
         this.tmpToCam.set(cameraPos.x - px, cameraPos.y - py, cameraPos.z - pz);
-        if (this.tmpToCam.lengthSq() < 1e-6) {
+        const camDistSq = this.tmpToCam.lengthSq();
+        const camDist = Math.sqrt(camDistSq);
+        if (camDistSq < 1e-6) {
           this.tmpToCam.set(0, 1, 0);
         } else {
-          this.tmpToCam.normalize();
+          this.tmpToCam.multiplyScalar(1 / camDist);
         }
 
         this.tmpSide.crossVectors(this.tmpTan, this.tmpToCam);
@@ -687,10 +745,14 @@ export class EffectsManager {
           this.tmpSide.normalize();
         }
 
+        // Smooth camera-proximity fade so taillight trails vanish cleanly before touching the chase cam
+        const nearT = Math.max(0, Math.min(1, (camDist - 1.8) / (4.4 - 1.8)));
+        const camNearFade = nearT * nearT * (3 - 2 * nearT);
+
         const distFrac = 1 - clampedS / denom;
         const ageFrac = Math.max(0, 1 - rb.ages[idx] / TAIL_RIBBON_MAX_AGE);
-        const fade = distFrac * distFrac * ageFrac;
-        const halfW = TAIL_RIBBON_HALF_WIDTH * (0.35 + 0.65 * distFrac);
+        const fade = distFrac * distFrac * ageFrac * camNearFade;
+        const halfW = TAIL_RIBBON_HALF_WIDTH * (0.28 + 0.72 * distFrac);
 
         const pOff = (vBase + s * 2) * 3;
         this.tailPos[pOff] = px - this.tmpSide.x * halfW;
@@ -701,10 +763,10 @@ export class EffectsManager {
         this.tailPos[pOff + 4] = py + this.tmpSide.y * halfW;
         this.tailPos[pOff + 5] = pz + this.tmpSide.z * halfW;
 
-        const alpha = s < rb.count ? Math.min(0.92, fade * 0.78 * rb.intensities[idx]) : 0;
+        const alpha = s < rb.count ? Math.min(0.42, fade * 0.42 * rb.intensities[idx]) : 0;
         const cr = 1.0;
-        const cg = 0.06 + 0.14 * distFrac;
-        const cb = 0.1 + 0.08 * distFrac;
+        const cg = 0.04;
+        const cb = 0.06;
 
         const cOff = (vBase + s * 2) * 4;
         this.tailCol[cOff] = cr;
@@ -810,12 +872,17 @@ export class EffectsManager {
   }
 
   private updateSmoke(dt: number): void {
+    let anyUpdated = false;
     for (let i = 0; i < MAX_SMOKE; i++) {
       const p = this.smokePool[i];
       if (!p.active) {
-        this.smokeAlpha[i] = 0;
+        if (this.smokeAlpha[i] !== 0) {
+          this.smokeAlpha[i] = 0;
+          anyUpdated = true;
+        }
         continue;
       }
+      anyUpdated = true;
       p.age += dt;
       if (p.age >= p.life) {
         p.active = false;
@@ -836,9 +903,11 @@ export class EffectsManager {
       this.smokeAlpha[i] = p.alpha * (1 - t) * (1 - t);
     }
 
-    (this.smokeGeo.getAttribute('position') as THREE.BufferAttribute).needsUpdate = true;
-    (this.smokeGeo.getAttribute('aSize') as THREE.BufferAttribute).needsUpdate = true;
-    (this.smokeGeo.getAttribute('aAlpha') as THREE.BufferAttribute).needsUpdate = true;
+    if (anyUpdated) {
+      (this.smokeGeo.getAttribute('position') as THREE.BufferAttribute).needsUpdate = true;
+      (this.smokeGeo.getAttribute('aSize') as THREE.BufferAttribute).needsUpdate = true;
+      (this.smokeGeo.getAttribute('aAlpha') as THREE.BufferAttribute).needsUpdate = true;
+    }
   }
 
   private spawnSpark(
@@ -924,38 +993,73 @@ export class EffectsManager {
     quality: QualityLevel
   ): void {
     if (quality === 'low') {
-      this.rainPoints.visible = false;
+      this.rainLines.visible = false;
       return;
     }
-    this.rainPoints.visible = true;
-    const activeCount = quality === 'medium' ? 320 : MAX_RAIN;
-    this.rainGeo.setDrawRange(0, activeCount);
+    this.rainLines.visible = true;
+    const activeCount = quality === 'medium' ? 240 : MAX_RAIN;
+    this.rainGeo.setDrawRange(0, activeCount * 2);
 
-    const boxW = 36;
-    const boxH = 20;
-    const minX = cameraPos.x - boxW * 0.5;
-    const maxX = cameraPos.x + boxW * 0.5;
-    const minY = cameraPos.y - 4;
-    const maxY = cameraPos.y + boxH - 4;
-    const minZ = cameraPos.z - boxW * 0.5;
-    const maxZ = cameraPos.z + boxW * 0.5;
+    const camX = cameraPos.x;
+    const camY = cameraPos.y;
+    const camZ = cameraPos.z;
+    const minY = camY - 3.5;
+    const maxY = minY + RAIN_HEIGHT;
+    const maxRSq = RAIN_CYLINDER_RADIUS * RAIN_CYLINDER_RADIUS;
+    const minRSq = RAIN_MIN_RADIUS * RAIN_MIN_RADIUS;
+    const radSpan = RAIN_CYLINDER_RADIUS - RAIN_MIN_RADIUS;
+
+    if (!this.rainInitialized) {
+      for (let i = 0; i < MAX_RAIN; i++) {
+        const angle = Math.random() * Math.PI * 2;
+        const radius = RAIN_MIN_RADIUS + Math.sqrt(Math.random()) * radSpan;
+        const hOff = i * 3;
+        this.rainHeads[hOff] = camX + Math.cos(angle) * radius;
+        this.rainHeads[hOff + 1] = minY + Math.random() * RAIN_HEIGHT;
+        this.rainHeads[hOff + 2] = camZ + Math.sin(angle) * radius;
+      }
+      this.rainInitialized = true;
+    }
+
+    const stepX = RAIN_VX * dt;
+    const stepY = RAIN_VY * dt;
+    const stepZ = RAIN_VZ * dt;
 
     for (let i = 0; i < activeCount; i++) {
-      const idx = i * 3;
-      let rx = this.rainPos[idx] + 2.4 * dt;
-      let ry = this.rainPos[idx + 1] - 26.0 * dt;
-      let rz = this.rainPos[idx + 2] + 0.8 * dt;
+      const hOff = i * 3;
+      let rx = this.rainHeads[hOff] + stepX;
+      let ry = this.rainHeads[hOff + 1] + stepY;
+      let rz = this.rainHeads[hOff + 2] + stepZ;
 
-      if (ry < minY) ry = maxY - ((minY - ry) % boxH);
-      if (ry > maxY) ry = minY + ((ry - minY) % boxH);
-      if (rx < minX) rx += boxW;
-      else if (rx > maxX) rx -= boxW;
-      if (rz < minZ) rz += boxW;
-      else if (rz > maxZ) rz -= boxW;
+      const dx = rx - camX;
+      const dz = rz - camZ;
+      const rSq = dx * dx + dz * dz;
 
-      this.rainPos[idx] = rx;
-      this.rainPos[idx + 1] = ry;
-      this.rainPos[idx + 2] = rz;
+      if (rSq > maxRSq || rSq < minRSq) {
+        const angle = Math.random() * Math.PI * 2;
+        const radius = RAIN_MIN_RADIUS + Math.sqrt(Math.random()) * radSpan;
+        rx = camX + Math.cos(angle) * radius;
+        rz = camZ + Math.sin(angle) * radius;
+        if (ry < minY || ry > maxY) {
+          ry = minY + Math.random() * RAIN_HEIGHT;
+        }
+      } else if (ry < minY) {
+        ry = maxY - ((minY - ry) % RAIN_HEIGHT);
+      } else if (ry > maxY) {
+        ry = minY + ((ry - minY) % RAIN_HEIGHT);
+      }
+
+      this.rainHeads[hOff] = rx;
+      this.rainHeads[hOff + 1] = ry;
+      this.rainHeads[hOff + 2] = rz;
+
+      const pOff = i * 6;
+      this.rainPos[pOff] = rx;
+      this.rainPos[pOff + 1] = ry;
+      this.rainPos[pOff + 2] = rz;
+      this.rainPos[pOff + 3] = rx + RAIN_TAIL_DX;
+      this.rainPos[pOff + 4] = ry + RAIN_TAIL_DY;
+      this.rainPos[pOff + 5] = rz + RAIN_TAIL_DZ;
     }
 
     (this.rainGeo.getAttribute('position') as THREE.BufferAttribute).needsUpdate = true;
@@ -999,12 +1103,13 @@ export class EffectsManager {
     this.sparkGeo.dispose();
     this.sparkMat.dispose();
 
-    this.scene.remove(this.rainPoints);
+    this.scene.remove(this.rainLines);
     this.rainGeo.dispose();
     this.rainMat.dispose();
 
     this.scene.remove(this.tailMesh);
     this.tailGeo.dispose();
+    this.tailTex.dispose();
     this.tailMat.dispose();
   }
 }
